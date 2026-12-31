@@ -5,9 +5,13 @@
 use super::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT, PromptPane, PromptView, prompt_subject};
 use crate::actions::{CancelEditor, SaveResource};
 use crate::features::collection_route::{
-    ListColumn, ListColumnIds, PaneLayout, PaneWidths, StackedPane, centered_pane, centered_state,
-    collection_row, first_read_loading, pane_toolbar, render_list_column, route_root,
-    split_or_stacked, with_back_header,
+    LIST_COLUMN_MIN_WIDTH, ListColumn, ListColumnIds, PaneLayout, PaneWidths, StackedPane,
+    centered_pane, centered_state, collection_row, first_read_loading, new_button,
+    render_list_column, route_root, split_or_stacked, with_back_header,
+};
+use crate::features::document_canvas::{
+    CONTROL_GLYPH_INSET, back_link, canvas_divider, canvas_header, canvas_title_row,
+    compact_canvas_header, reader_column,
 };
 use crate::features::harness_uses::use_in_button;
 use crate::features::menu::{more_actions_button, view_item};
@@ -40,12 +44,11 @@ use std::rc::Rc;
 const PROMPT_ROW_HEIGHT: f32 = RESOURCE_COMPACT_ROW_HEIGHT;
 const PROMPT_PANES: PaneWidths = PaneWidths {
     list: 280.,
-    list_min: 200.,
+    list_min: LIST_COLUMN_MIN_WIDTH,
     list_max: 440.,
     detail_min: 360.,
 };
 const ADD_NAME_TO_SAVE: &str = "Add a name to save";
-const PROMPT_READER_MAX_WIDTH: f32 = 760.;
 const PROMPTS_LOAD_FAILED: &str = "Couldn’t load prompts";
 const PROMPT_LOAD_FAILED: &str = "Couldn’t open this prompt";
 
@@ -223,6 +226,10 @@ impl PromptView {
         .then_some(("prompts-search-empty", "No matching prompts"));
         render_list_column(
             ListColumn {
+                layout: self.pane_layout,
+                total: self.prompts.total_count(),
+                new_item: new_button("new-prompt", "New prompt", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.new_prompt(window, cx))),
                 ids: ListColumnIds {
                     title: "Prompts",
                     search: "prompt-search-control",
@@ -232,7 +239,8 @@ impl PromptView {
                     list: "prompt-list",
                     rows: "prompt-list-rows",
                     load_more: "load-more-prompts",
-                    load_more_noun: "prompts",
+                    singular_noun: "prompt",
+                    plural_noun: "prompts",
                     key_context: PROMPT_LIST_CONTEXT,
                 },
                 window_drag: &self.window_drag,
@@ -271,7 +279,8 @@ impl PromptView {
         )
     }
 
-    fn render_editor_toolbar(&self, cx: &Context<Self>) -> Div {
+    /// The title row: the prompt's name, a borderless field, with its actions beside it.
+    fn render_title_row(&self, cx: &Context<Self>) -> Stateful<Div> {
         let dirty = self.authoring.is_dirty();
         let saving = self.authoring.is_saving();
         let busy = self.is_busy();
@@ -284,9 +293,23 @@ impl PromptView {
             && self.body.read(cx).text().len() > 0;
         let save_shortcut = binding_keystroke(&SaveResource, "Kitling", cx);
         let os = cx.platform_info().os;
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .ml(-gpui_component::Size::Medium.input_px())
+            .child(
+                Input::new(&self.title)
+                    .aria_label("Prompt name")
+                    .appearance(false)
+                    .large()
+                    .px(gpui_component::Size::Medium.input_px())
+                    .text_xl()
+                    .font_semibold(),
+            );
         let actions = h_flex()
             .flex_none()
             .gap_1()
+            .mr(px(-CONTROL_GLYPH_INSET))
             .when(dirty && !saving, |this| {
                 this.child(
                     app_button("cancel-prompt-changes", ButtonRole::Neutral)
@@ -325,24 +348,28 @@ impl PromptView {
             .when(self.authoring.baseline().is_some(), |this| {
                 this.child(self.render_more_menu(cx))
             });
-        pane_toolbar(&self.window_drag, self.render_back_to_list(cx), actions)
+        self.window_drag.apply(match self.render_back_to_list(cx) {
+            Some(back) => compact_canvas_header("prompt", back).child(
+                canvas_title_row("prompt-title-row")
+                    .child(title)
+                    .child(actions),
+            ),
+            None => canvas_header("prompt-title-row")
+                .child(title)
+                .child(actions),
+        })
     }
 
     fn render_back_to_list(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         (self.pane_layout == PaneLayout::Stacked).then(|| {
-            icon_button(
-                "back-to-prompts",
-                "Back to prompts",
-                IconName::ArrowLeft,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx)))
+            back_link("back-to-prompts", "Prompts", cx)
+                .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx)))
         })
     }
 
     /// The open prompt as a document: a borderless title and description over its
-    /// instructions, in a centred reading column. Escape leaves it, and Tab moves on from the
-    /// instructions instead of indenting them, so the keyboard is never trapped there.
+    /// instructions. Escape leaves it, and Tab moves on from the instructions instead of
+    /// indenting them, so the keyboard is never trapped there.
     fn render_editor(&self, cx: &Context<Self>) -> Div {
         div()
             .key_context(PROMPT_EDITOR_CONTEXT)
@@ -354,31 +381,20 @@ impl PromptView {
             .flex_col()
             .size_full()
             .min_w_0()
-            .child(self.render_editor_toolbar(cx))
+            .bg(cx.theme().colors.list)
+            .child(self.render_title_row(cx))
             .child(
-                div()
+                reader_column(self.pane_layout == PaneLayout::Stacked)
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .w_full()
-                    .max_w(px(PROMPT_READER_MAX_WIDTH))
-                    .self_center()
                     // The fields pad their own text, so together they reach the gutter.
                     .px(px(PAGE_GUTTER) - gpui_component::Size::Medium.input_px())
                     .pb_6()
                     .when_some(self.error.clone(), |this, error| {
                         this.child(div().pb_3().child(Alert::error("prompt-error", error)))
                     })
-                    .child(
-                        Input::new(&self.title)
-                            .aria_label("Prompt name")
-                            .appearance(false)
-                            .large()
-                            .px(gpui_component::Size::Medium.input_px())
-                            .text_xl()
-                            .font_semibold(),
-                    )
                     .child(
                         Input::new(&self.description)
                             .aria_label("Prompt description")
@@ -389,10 +405,10 @@ impl PromptView {
                     )
                     .child(
                         div()
-                            .h_px()
+                            .flex_none()
                             .my_3()
-                            .mx(gpui_component::Size::Medium.input_px())
-                            .bg(cx.theme().border),
+                            .px(gpui_component::Size::Medium.input_px())
+                            .child(canvas_divider(cx)),
                     )
                     .child(
                         Textarea::new(&self.body)
@@ -430,14 +446,6 @@ impl PromptView {
                         "No prompt open",
                         "Choose a prompt from the list, or start a new one.",
                     )
-                    .action(
-                        app_button("new-prompt-from-pane", ButtonRole::Primary)
-                            .icon(IconName::Plus)
-                            .label("New prompt")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.new_prompt(window, cx)),
-                            ),
-                    )
                     .into_any_element()
                 },
                 |error| Alert::error("prompt-error", error).into_any_element(),
@@ -472,7 +480,7 @@ impl PromptView {
         EmptyState::new(
             "prompts-empty-state",
             "No prompts yet",
-            "Save a request you make often, like a daily standup, and use it by name in the AI harnesses connected to Kitling.",
+            "Save reusable prompts for any AI harness.",
         )
         .action(
             app_button("create-first-prompt", ButtonRole::Primary)

@@ -1,39 +1,35 @@
-//! The Kitling guide: how the app works, in five short parts. The sidebar's Help and Help ›
+//! The Kitling guide: how the app works, in four short lines. The sidebar's Help and Help ›
 //! Kitling Guide open it.
 
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, QUICK_OPEN_ICON_PATH, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use gpui::{App, Role, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
-use gpui_component::{ActiveTheme as _, v_flex};
+use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 
 pub(crate) const TITLE: &str = "How Kitling works";
 
-const PARTS: [(&str, &str); 5] = [
-    (
-        "Choose your harnesses",
-        "Kitling delivers your Library to the AI harnesses you turn on. Change them any time in \
-         Settings › Harnesses.",
-    ),
-    (
-        "Add skills, agents and commands",
-        "Press + to write one, or find one in Discover. Each harness gets the kinds it takes.",
-    ),
-    (
-        "Edit in one place",
-        "Change something in Kitling and your harnesses get the change. If one keeps a version \
-         of its own, Kitling leaves it alone and tells you.",
-    ),
-    (
-        "Reuse prompts and contexts",
-        "Open one and choose Use in… to copy what your harness needs.",
-    ),
-    (
-        "Find anything",
-        "Press ⌘K to search your Library, pages and settings.",
-    ),
-];
+fn lines() -> [(Icon, &'static str); 4] {
+    [
+        (
+            Icon::new(IconName::Settings),
+            "Your Library goes to every AI harness you turn on.",
+        ),
+        (
+            Icon::new(IconName::Plus),
+            "Press + to write a skill, or find one in Discover.",
+        ),
+        (
+            Icon::new(IconName::RefreshCw),
+            "Edit in Kitling, and your harnesses get the change.",
+        ),
+        (
+            Icon::empty().path(QUICK_OPEN_ICON_PATH),
+            "Press ⌘K to find anything.",
+        ),
+    ]
+}
 
 /// Opens the guide with Done focused, so Return closes it.
 pub(crate) fn open(window: &Window, cx: &mut App) {
@@ -41,7 +37,7 @@ pub(crate) fn open(window: &Window, cx: &mut App) {
     let footer_done = done.clone();
     let spec = crate::shell::native_sheet::NativeSheetSpec::new(
         TITLE,
-        gpui::size(px(480.), px(520.)),
+        gpui::size(px(440.), px(260.)),
         |_, cx| body(cx).into_any_element(),
     )
     .id("guide-sheet")
@@ -72,15 +68,28 @@ fn body(cx: &App) -> impl IntoElement {
                 .text_base()
                 .font_weight(gpui::FontWeight::SEMIBOLD),
         )
-        .children(PARTS.iter().enumerate().map(|(index, (title, text))| {
+        .child(
             v_flex()
-                .id(("guide-part", index))
-                .test_support()
-                .role(Role::Group)
-                .aria_label(format!("{title}. {text}"))
-                .gap_0p5()
-                .text_sm()
-                .child(div().font_weight(gpui::FontWeight::MEDIUM).child(*title))
-                .child(div().text_color(cx.theme().muted_foreground).child(*text))
-        }))
+                .gap_3()
+                .children(
+                    lines()
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (icon, text))| {
+                            h_flex()
+                                .id(("guide-line", index))
+                                .test_support()
+                                .role(Role::Label)
+                                .aria_label(text)
+                                .gap_3()
+                                .text_sm()
+                                .child(
+                                    icon.size_4()
+                                        .flex_none()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(div().min_w_0().child(text))
+                        }),
+                ),
+        )
 }

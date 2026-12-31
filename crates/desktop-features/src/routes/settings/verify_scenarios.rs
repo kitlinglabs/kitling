@@ -22,7 +22,7 @@ fn page(state: &str, page: &str) -> Result<Scenario, InvalidScenarioId> {
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
-        // General: Library actions, startup toggle, and section headings.
+        // General: appearance, Library actions, startup toggle, and section headings.
         Scenario::new(ScenarioRoute::Settings, "general", Seed::fixture())?
             .expect(Expectation::Present(Query::button("Show in Finder")))
             .expect(Expectation::Absent(Query::button("Copy path")))
@@ -33,18 +33,25 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))
             .expect(Expectation::Present(Query::heading("General")))
             .expect(Expectation::Present(Query::heading("Library")))
-            .expect(Expectation::Present(Query::heading("Startup")))
+            .expect(Expectation::Present(Query::heading("Appearance")))
+            .expect(Expectation::Present(Query::heading("App")))
+            // Theme offers System, Light, Dark; Library layout List, Compact list, Grid.
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Radio),
+                count: 6,
+            })
             .expect(Expectation::Selected(tree_item("General"))),
-        // Harnesses: none installed in the sandbox, so every built-in links to its install page.
+        // Harnesses: none installed in the sandbox, so the supported ones wait behind their
+        // disclosure under one line saying what to do.
         page("harnesses", "Harnesses")?
             .expect(Expectation::Present(Query::heading("Harnesses")))
-            .expect(Expectation::Absent(Query::heading(ON_THIS_MAC)))
-            .expect(Expectation::Present(Query::heading(NOT_INSTALLED)))
+            .expect(Expectation::Present(Query::heading(ON_THIS_MAC)))
+            .expect(Expectation::Present(Query::id("harness-others-disclosure")))
             .expect(Expectation::Selected(tree_item("Harnesses")))
             .expect(Expectation::Absent(
                 Query::role(RoleName::Switch).named("Use Claude Code"),
             ))
-            .expect(Expectation::Present(
+            .expect(Expectation::Absent(
                 Query::role(RoleName::Link).named("Get Claude Code, opens in your browser"),
             ))
             .expect(Expectation::Count {
@@ -65,7 +72,9 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Absent(Query::button(
             "Instructions for Claude Code",
         )))
-        .expect(Expectation::Absent(Query::heading(NOT_INSTALLED)))
+        .expect(Expectation::Absent(
+            Query::role(RoleName::Native(gpui::Role::Group)).named(NOT_INSTALLED),
+        ))
         .expect(Expectation::Present(Query::id("harness-others-disclosure")))
         .expect(Expectation::Present(Query::status(NO_HARNESSES_CHOSEN)))
         .expect(Expectation::Present(Query::button(FINISH_SETUP))),
@@ -87,30 +96,32 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .act(Act::Click(tree_item("Harnesses")))
         .act(Act::Click(Query::id("harness-others-disclosure")))
-        .expect(Expectation::Present(Query::heading(NOT_INSTALLED))),
-        // Appearance: Theme offers System, Light, Dark; Library layout offers List, Compact
-        // list, Grid.
-        page("appearance", "Appearance")?
-            .expect(Expectation::Count {
-                query: Query::role(RoleName::Radio),
-                count: 6,
-            })
-            .expect(Expectation::Present(
-                Query::role(RoleName::Radio).named("Compact list"),
-            )),
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Group)).named(NOT_INSTALLED),
+        )),
         // Choosing Grid lays the Library's Skills out as cards.
-        page("library-layout-grid", "Appearance")?
+        page("library-layout-grid", "General")?
             .act(Act::Click(Query::role(RoleName::Radio).named("Grid")))
             .act(Act::keys("cmd-1"))
             .expect(Expectation::Count {
                 query: Query::role(RoleName::Native(gpui::Role::GridCell)),
                 count: 6,
             }),
-        // Agent access: MCP connection and CLI socket troubleshooting below Teach your agents.
-        page("agent-access", "Agent access")?
+        // Agent access: this build has no command-line tool, so one line says why nothing can
+        // connect, and the CLI socket is put away.
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "agent-access",
+            Seed::ClaudeCodeInstalled,
+        )?
+        .act(Act::Click(tree_item("Agent access")))
+        .expect(Expectation::Present(Query::heading("MCP connection")))
+        .expect(Expectation::Present(Query::id("mcp-needs-cli")))
+        .expect(Expectation::Absent(Query::button("Copy path"))),
+        // Troubleshooting opens to the CLI socket's path.
+        page("agent-access-troubleshooting", "Agent access")?
+            .act(Act::Click(Query::id("settings-troubleshooting")))
             .act(Act::ScrollTo(Query::button("Copy path")))
-            .expect(Expectation::Present(Query::heading("MCP connection")))
-            .expect(Expectation::Present(Query::heading("Troubleshooting")))
             .expect(Expectation::Present(Query::button("Copy path"))),
         // About: update check and Help.
         page("about", "About")?

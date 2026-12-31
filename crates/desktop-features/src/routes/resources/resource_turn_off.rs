@@ -1,7 +1,7 @@
 //! Turn off and Turn on: a Skill, Agent or Command
 //! stays in the Library and no harness loads it, or loads it again. Both apply at once with no
 //! confirmation, because the other undoes it. The details' More actions and Off line, the
-//! selection bar, a tag page, and Usage's row actions all come here. However many Resources it
+//! selection bar, and Usage's row actions all come here. However many Resources it
 //! acts on, one click is one write ([`LibraryMutation::TurnOff`] or [`LibraryMutation::TurnOn`])
 //! and at most one notice.
 

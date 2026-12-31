@@ -790,16 +790,6 @@ fn tags_count_their_resources_and_filter_the_list() -> Result<(), Box<dyn std::e
         [("code", 1), ("review", 3)]
     );
     assert_eq!(
-        tags[1]
-            .switchable
-            .iter()
-            .map(|member| (member.name.as_str(), member.off))
-            .collect::<Vec<_>>(),
-        [("Code Review", false), ("SQL Review", true)],
-        "an Instruction is never one a tag turns off"
-    );
-    assert_eq!(tags[1].idle_tokens, None, "no listing is known yet");
-    assert_eq!(
         store.read_model(&AwaitedDelivery::Nothing, None)?.tags,
         tags
     );

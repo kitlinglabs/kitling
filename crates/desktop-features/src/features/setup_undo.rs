@@ -1,13 +1,13 @@
 //! Undo setup: gives the harness folders back as they were before Kitling. On Setup's Ready step
-//! and in Settings → Harnesses, only while there is something to undo.
+//! and in Settings → General, only while there is something to undo. The page places its quiet
+//! [`SetupUndoView::button`]; the view itself is what the undo came to.
 
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
 use desktop_app::preference_writer::{SetupPreferenceChange, change_setup};
 use desktop_app::supervisor::ApplicationSupervisor;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
-use desktop_ui::primitives::setting_row::SettingRow;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, quiet_button};
 use desktop_ui::primitives::status::{Tone, status_line};
 use engine::setup::SetupUndone;
 use gpui::{
@@ -15,7 +15,9 @@ use gpui::{
     prelude::*,
 };
 use gpui_base::TestSupportExt as _;
-use gpui_component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, IconName, button::Button, h_flex, v_flex,
+};
 use std::path::{Path, PathBuf};
 
 pub(crate) const UNDO_SETUP: &str = "Undo setup";
@@ -80,8 +82,25 @@ impl SetupUndoView {
         view
     }
 
-    pub(crate) const fn shows(&self) -> bool {
-        self.available || !matches!(self.progress, Progress::Offered)
+    /// Whether an undo ran and there is something to say about it.
+    pub(crate) const fn has_result(&self) -> bool {
+        matches!(self.progress, Progress::Undone { .. } | Progress::Failed)
+    }
+
+    /// Offers the undo while there is one to do; what it does is confirmed first.
+    pub(crate) fn button(undo: &Entity<Self>, cx: &App) -> Option<Button> {
+        let view = undo.read(cx);
+        let undoing = matches!(view.progress, Progress::Undoing);
+        let offered = view.available || undoing || matches!(view.progress, Progress::Failed);
+        let undo = undo.clone();
+        offered.then(|| {
+            quiet_button("undo-setup", cx)
+                .label(UNDO_SETUP)
+                .tooltip(UNDO_SETUP_DETAIL)
+                .loading(undoing)
+                .disabled(undoing)
+                .on_click(move |_, window, cx| undo.update(cx, |undo, cx| undo.ask(window, cx)))
+        })
     }
 
     pub(crate) fn check(&mut self, cx: &mut Context<Self>) {
@@ -235,8 +254,6 @@ impl SetupUndoView {
 
 impl Render for SetupUndoView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let undoing = matches!(self.progress, Progress::Undoing);
-        let offered = self.available || undoing || matches!(self.progress, Progress::Failed);
         let result = match &self.progress {
             Progress::Offered | Progress::Undoing => None,
             Progress::Failed => Some(status_line(
@@ -258,25 +275,7 @@ impl Render for SetupUndoView {
             Progress::Undone { kept, .. } if !kept.is_empty() => Some(Self::kept_copies(kept, cx)),
             _ => None,
         };
-        v_flex()
-            .w_full()
-            .gap_3()
-            .when(offered, |this| {
-                this.child(
-                    SettingRow::new("setup-undo-row", UNDO_SETUP)
-                        .described(UNDO_SETUP_DETAIL)
-                        .field(
-                            app_button("undo-setup", ButtonRole::Neutral)
-                                .label("Undo")
-                                .accessibility_label(UNDO_SETUP)
-                                .loading(undoing)
-                                .disabled(undoing)
-                                .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
-                        ),
-                )
-            })
-            .children(result)
-            .children(kept)
+        v_flex().w_full().gap_3().children(result).children(kept)
     }
 }
 

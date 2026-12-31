@@ -32,6 +32,8 @@ pub(crate) fn update_notice(
 }
 
 pub(crate) const UPDATE: &str = "Update";
+/// What a busy Update says to `VoiceOver`.
+pub(crate) const UPDATING: &str = "Updating";
 pub(crate) const STOP_UPDATES: &str = "Stop updates";
 pub(crate) const CHANGE_SOURCE_FOLDER: &str = "Change source folder";
 pub(crate) const CHECK_NOW: &str = "Check now";
@@ -41,6 +43,7 @@ pub(crate) const RESUME_UPDATES: &str = "Resume updates";
 pub(crate) const UPDATES_PAUSED: &str = "Updates paused";
 pub(crate) const UPDATES_STOPPED: &str = "Updates stopped";
 pub(crate) const OPEN_MARKETPLACE: &str = "Open marketplace";
+pub(crate) const SEE_CURRENT_PLUGINS: &str = "See what's there now";
 /// What a busy Open marketplace says to `VoiceOver` while the catalog is read.
 pub(crate) const OPENING_MARKETPLACE: &str = "Opening marketplace";
 
@@ -82,6 +85,8 @@ pub(crate) enum SourceAction {
     TryAgain,
     ChangeSourceFolder,
     OpenMarketplace,
+    /// Opens the marketplace a plugin was taken out of, on the plugins it has now.
+    SeeCurrentPlugins,
     AddNewMembers,
     /// Never offers the source's new skills again on this machine.
     SkipNewMembers,
@@ -94,9 +99,15 @@ impl SourceAction {
             Self::TryAgain => TRY_AGAIN,
             Self::ChangeSourceFolder => CHANGE_SOURCE_FOLDER,
             Self::OpenMarketplace => OPEN_MARKETPLACE,
+            Self::SeeCurrentPlugins => SEE_CURRENT_PLUGINS,
             Self::AddNewMembers => ADD_NEW_MEMBERS,
             Self::SkipNewMembers => SKIP_NEW_MEMBERS,
         }
+    }
+
+    /// Whether it opens Discover on the source's marketplace.
+    pub(crate) const fn opens_marketplace(self) -> bool {
+        matches!(self, Self::OpenMarketplace | Self::SeeCurrentPlugins)
     }
 }
 
@@ -168,6 +179,12 @@ pub(crate) fn source_line(
             false,
             git.then_some(SourceAction::ChangeSourceFolder),
         ),
+        SourceCondition::NotOffered => (
+            "⚑ ",
+            format!("No longer offered by {}", new_members_place(kind)),
+            false,
+            Some(SourceAction::SeeCurrentPlugins),
+        ),
         SourceCondition::Unavailable => (
             "⚑ ",
             "Unavailable".to_owned(),
@@ -196,9 +213,10 @@ pub(crate) fn source_line(
     let detail = match (kind, condition) {
         // The row's title is the repository, so its new skills need no "in acme/skills"; a
         // plugin's row names the marketplace they are in, once.
-        (UpstreamSourceKind::Marketplace { .. }, SourceCondition::NewMembers { .. }) => {
-            status.clone()
-        }
+        (
+            UpstreamSourceKind::Marketplace { .. },
+            SourceCondition::NewMembers { .. } | SourceCondition::NotOffered,
+        ) => status.clone(),
         (_, SourceCondition::NewMembers { count: 1 }) => "1 new skill".to_owned(),
         (_, SourceCondition::NewMembers { count }) => format!("{count} new skills"),
         (UpstreamSourceKind::Marketplace { catalog, .. }, _) => {
@@ -286,7 +304,7 @@ pub(crate) fn detail_source_line(
     if line.action == Some(SourceAction::AddNewMembers) {
         line.busy = sources.is_updating(&status.source.id);
     }
-    if line.action == Some(SourceAction::OpenMarketplace) {
+    if line.action.is_some_and(SourceAction::opens_marketplace) {
         line.busy |= sources.is_opening_marketplace(&status.source.id);
         line.failure = (failed == Some(SourceActionFailure::OpenMarketplace))
             .then(|| action_failed_line(SourceActionFailure::OpenMarketplace));
@@ -442,6 +460,18 @@ mod tests {
             location: source("https://github.com/acme/plugins"),
             definition: None,
         };
+        let gone = source_line(&plugin, &SourceCondition::NotOffered, 0);
+        assert_eq!(gone.title, "⚑ release-tools");
+        assert_eq!(
+            gone.detail, "No longer offered by acme/plugins",
+            "the marketplace is named once"
+        );
+        assert_eq!(gone.action, Some(SourceAction::SeeCurrentPlugins));
+        assert_eq!(
+            source_line(&plugin, &SourceCondition::Unavailable, 0).action,
+            Some(SourceAction::TryAgain),
+            "one that can't be reached is tried again"
+        );
         let line = source_line(&plugin, &SourceCondition::UpToDate, 0);
         assert_eq!(line.title, "✓ release-tools");
         assert_eq!(line.detail, "Up to date (acme/plugins)");

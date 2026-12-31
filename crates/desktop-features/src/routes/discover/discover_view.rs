@@ -3,32 +3,29 @@
 //! It observes [`DiscoverPicks`] and reports choices as [`DiscoverViewEvent`]s. Search results
 //! are drawn by `discover_search_view`.
 
-use super::discover_layout::{DetailPage, RowParts, TileSize, Trust};
+use super::discover_layout::{DetailPage, RowParts, Trust};
 use super::discover_picks::{
     DiscoverFocus, DiscoverPicks, InstructionsState, MAX_CARDS, PicksRefresh, Selected,
 };
 use super::discover_presenters::{
     ADDED, CHECK_PLUGINS, COPIED, COPY_COMMAND, COULDNT_LOAD, COULDNT_REFRESH, CardNumber,
-    DISCOVER, FOLLOW, IN_LIBRARY, IN_YOUR_LIBRARY, INSTALL, KITLING_PICKS, LOADING_PICKS,
-    NAME_IN_LIBRARY, NEW, NOTHING_HERE, OPEN_IN_LIBRARY, PLUGINS, PluginFit, REFRESH_PICKS,
-    REFRESHING_PICKS, REMOVE_MARKETPLACE, REVIEWED_BY_KITLING, SEARCH_LABEL, SEARCH_PLACEHOLDER,
-    UNFOLLOW, flag_pills_by_label, follow_caption, follow_label, install_commands, install_label,
-    install_plugin_label, install_target, marketplace_address, marketplace_name, marketplace_title,
-    on_github, pick_line, pick_name, pick_provenance, plugin_address, plugin_collection_line,
-    plugin_fit, plugin_kind, plugin_line, plugin_name, plugin_page, plugins_count,
-    remove_marketplace_label, results_crumb, show_more_label, source_link_label, unreadable_line,
-    without_title,
+    DISCOVER, FOLLOW, IN_YOUR_LIBRARY, INSTALL, KITLING_PICKS, LOADING_PICKS, NAME_IN_LIBRARY, NEW,
+    NOTHING_HERE, OPEN_IN_LIBRARY, PLUGINS, PluginFit, REFRESH_PICKS, REFRESHING_PICKS,
+    REMOVE_MARKETPLACE, REVIEWED_BY_KITLING, SEARCH_LABEL, SEARCH_PLACEHOLDER, UNFOLLOW,
+    flag_pills_by_label, follow_caption, follow_label, install_commands, install_label,
+    install_plugin_label, marketplace_address, marketplace_name, marketplace_title, on_github,
+    pick_line, pick_name, pick_provenance, plugin_address, plugin_collection_line, plugin_fit,
+    plugin_kind, plugin_line, plugin_name, plugin_page, plugins_count, remove_marketplace_label,
+    results_crumb, show_more_label, source_link_label, unreadable_line, without_title,
 };
 use super::discover_search::{
     DiscoverResult, LocalCatalogs, ResultFilter, bundle_results, local_results, pick_in_library,
     popular_results,
 };
-use crate::actions::{
-    CloseDiscoverDetail, SelectNextResource, SelectPreviousResource, SelectResourceLeft,
-    SelectResourceRight,
-};
+use crate::actions::{CloseDiscoverDetail, SelectNextResource, SelectPreviousResource};
 use crate::debounce::Debounced;
 use crate::features::collection_route::search_field;
+use crate::features::document_canvas::{back_link, canvas_header, reader_column};
 use crate::features::retry::refresh_failed;
 use crate::routes::discover::install::install_sheet_presenters::INSTALL_BUSY;
 use crate::routes::discover::sources::git_sheet_preview::PluginRef;
@@ -39,14 +36,14 @@ pub(super) const OFFLINE_DETAIL: &str =
 use crate::routes::discover::sources::sources_state::{SourcesState, follows_plugin};
 use desktop_ui::primitives::button::{
     ButtonRole, GITHUB_ICON_PATH, REFRESH_ICON_PATH, button as app_button, icon_button,
+    quiet_button,
 };
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
-use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::muted_line;
 use desktop_ui::primitives::status::{Tone, badge, icon_badge, plain_status_line};
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_GRID_COLUMNS_U16, WINDOW_TOOLBAR_HEIGHT};
+use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, PAGE_GUTTER, WINDOW_TOOLBAR_HEIGHT};
 use domain::catalog::{CatalogCategory, CatalogEntry};
 use domain::identifiers::ResourceId;
 use domain::trust::visible_text;
@@ -58,6 +55,7 @@ use gpui::{
     SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
+use gpui_component::button::Button;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
     input::{InputEvent, InputState},
@@ -97,7 +95,7 @@ pub(crate) enum DiscoverViewEvent {
     InstallRepository(Box<RepositoryInstall>),
     OpenMarketplace(Arc<Marketplace>, Vec<CatalogFlag>),
     ToggleFollow,
-    /// Remove… on a marketplace's page: remove every plugin source from it and stop following
+    /// Remove on a marketplace's page: remove every plugin source from it and stop following
     /// it, after asking.
     RemoveMarketplace(Box<domain::upstream::ProposedSource>),
     AddFromGit(Box<RepositoryInstall>),
@@ -112,16 +110,8 @@ pub(super) struct RowText {
     pub(super) label: String,
 }
 
-const CARD_HEIGHT: f32 = 136.;
-const DESCRIPTION_LINE_HEIGHT: f32 = 16.;
-
-const CARD_FOOTER_HEIGHT: f32 = 28.;
-
-const THREE_COLUMNS_FROM: f32 = 1040.;
-pub(super) const DETAIL_WIDTH: f32 = 680.;
 /// Follow's width, Follow or Unfollow, so the source link beside it never moves.
 const FOLLOW_WIDTH: f32 = 96.;
-const TWO_COLUMNS_FROM: f32 = 640.;
 
 /// The key context that binds Escape to [`CloseDiscoverDetail`] while a detail, a marketplace,
 /// or a search shows.
@@ -148,7 +138,6 @@ pub(crate) struct DiscoverView {
     refresh_focus: FocusHandle,
     pub(super) install_focus: FocusHandle,
     pub(super) install_drawn: Cell<bool>,
-    columns: Cell<u16>,
     pub(super) item_focus: HashMap<String, FocusHandle>,
     opened_from: Option<String>,
     rescue_focus: bool,
@@ -297,7 +286,6 @@ impl DiscoverView {
             refresh_focus: cx.focus_handle(),
             install_focus: cx.focus_handle(),
             install_drawn: Cell::new(false),
-            columns: Cell::new(RESOURCE_GRID_COLUMNS_U16),
             item_focus: HashMap::new(),
             opened_from: None,
             rescue_focus: false,
@@ -530,11 +518,23 @@ impl DiscoverView {
         self.focus_result(next, window, cx);
     }
 
-    fn row_step(&self, cx: &App) -> isize {
-        if self.picks.read(cx).bundle().is_some() {
-            1
+    /// Find: the search field, which an item's own page leaves first.
+    pub(crate) fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picks.read(cx).detail_shown() {
+            self.close_detail(window, cx);
+        }
+        let field = self.search.read(cx).focus_handle(cx);
+        Self::focus_after_draw(field, window, cx);
+    }
+
+    /// Install in a list, quiet until hovered so the names lead; on an item's own page it is the
+    /// page's button.
+    pub(super) fn install_button(id: String, role: ButtonRole, cx: &App) -> Button {
+        let id = SharedString::from(id);
+        if matches!(role, ButtonRole::Neutral) {
+            quiet_button(id, cx)
         } else {
-            isize::from(i16::try_from(self.columns.get()).unwrap_or(1))
+            app_button(id, role)
         }
     }
 
@@ -676,16 +676,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    pub(super) fn install_caption(&self, added: bool, named: bool, cx: &App) -> String {
-        if added {
-            IN_LIBRARY.to_owned()
-        } else if named {
-            NAME_IN_LIBRARY.to_owned()
-        } else {
-            install_target(self.picks.read(cx).harnesses())
-        }
-    }
-
     pub(super) fn installing(&self, key: &str, cx: &App) -> bool {
         self.picks.read(cx).fetching() == Some(key)
     }
@@ -727,14 +717,12 @@ impl DiscoverView {
         let install = entry.clone();
         let key = super::discover_picks::pick_install_key(entry.id.as_str());
         let busy = self.installing(&key, cx);
-        let button = app_button(
-            SharedString::from(format!("{id}-install")),
-            if named.is_some() {
-                ButtonRole::Neutral
-            } else {
-                role
-            },
-        )
+        let button_id = format!("{id}-install");
+        let button = if named.is_some() {
+            app_button(SharedString::from(button_id), ButtonRole::Neutral)
+        } else {
+            Self::install_button(button_id, role, cx)
+        }
         .label(if busy { INSTALL_BUSY } else { INSTALL })
         .loading(busy)
         .disabled(self.another_installs(&key, cx))
@@ -850,12 +838,13 @@ impl DiscoverView {
         };
         let key = super::discover_picks::plugin_install_key(plugin.name.as_str());
         let busy = self.installing(&key, cx);
-        app_button(SharedString::from(format!("{id}-install")), role)
+        let leads = matches!(role, ButtonRole::Primary);
+        Self::install_button(format!("{id}-install"), role, cx)
             .label(if busy { INSTALL_BUSY } else { INSTALL })
             .loading(busy)
             .disabled(self.another_installs(&key, cx))
             .accessibility_label(install_plugin_label(plugin))
-            .when(matches!(role, ButtonRole::Primary), |button| {
+            .when(leads, |button| {
                 self.install_drawn.set(true);
                 button.track_focus(&self.install_focus)
             })
@@ -863,147 +852,6 @@ impl DiscoverView {
                 cx.emit(DiscoverViewEvent::InstallPlugin(Box::new(install.clone())));
             }))
             .into_any_element()
-    }
-
-    fn card_header(name: String, sub: Option<String>, cx: &App) -> AnyElement {
-        h_flex()
-            .min_w_0()
-            .gap(px(10.))
-            .items_center()
-            .child(Self::tile(&name, TileSize::Card, cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_sm()
-                            .font_semibold()
-                            .truncate()
-                            .child(name),
-                    )
-                    .children(sub.map(|sub| {
-                        div()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(sub)
-                    })),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn list_row(
-        &self,
-        id: &str,
-        key: &str,
-        text: RowText,
-        parts: RowParts,
-        open: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let RowParts {
-            fit,
-            leading,
-            action,
-            below,
-        } = parts;
-        let focus = self.item_focus.get(key).cloned();
-        let muted = cx.theme().muted_foreground;
-        div()
-            .id(SharedString::from(format!("{id}-open")))
-            .test_support()
-            // It opens the item's page, so assistive technology announces it as a link, not a
-            // plain group; its Install stays a button of its own.
-            .role(Role::Link)
-            .aria_label(text.label)
-            .when_some(focus, |this, focus| this.track_focus(&focus.tab_stop(true)))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .min_w_0()
-            .min_h(px(CARD_HEIGHT))
-            .px_4()
-            .py_3()
-            .selectable_surface(SurfaceFill::Flush, false, false, cx)
-            .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
-            .child(Self::card_header(text.name, text.sub, cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .gap_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .map(|this| match below {
-                        Some(below) => this.child(below),
-                        None => this
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .line_height(px(DESCRIPTION_LINE_HEIGHT))
-                                    .line_clamp(2)
-                                    .text_ellipsis()
-                                    .child(text.line),
-                            )
-                            .children(fit),
-                    }),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    // A button's height with or without one, so neighbours' numbers line up.
-                    .min_h(px(CARD_FOOTER_HEIGHT))
-                    .min_w_0()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .items_center()
-                            .children(
-                                leading
-                                    .into_iter()
-                                    .map(|pill| div().flex_shrink_0().child(pill)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .children(text.meta.map(|meta| Self::stat(&meta, cx))),
-                            ),
-                    )
-                    .children(action.map(|action| {
-                        // A control does only its own thing: its press never reaches the card.
-                        div()
-                            .flex_shrink_0()
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .child(action)
-                    })),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn card_grid(
-        &self,
-        id: &'static str,
-        cards: impl IntoIterator<Item = AnyElement>,
-    ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .grid()
-            .grid_cols(self.columns.get())
-            .gap_3()
-            .w_full()
-            .children(cards)
     }
 
     pub(super) fn source_link(
@@ -1029,13 +877,13 @@ impl DiscoverView {
         }
     }
 
-    fn pick_row(&self, entry: &CatalogEntry, cx: &Context<Self>) -> AnyElement {
+    fn pick_row(&self, entry: &CatalogEntry, first: bool, cx: &Context<Self>) -> AnyElement {
         let id = format!("discover-pick-{}", entry.id);
         let name = pick_name(entry);
         let line = pick_line(entry);
         let key = entry.id.to_string();
         let provenance = pick_provenance(entry);
-        self.list_row(
+        self.list_item(
             &id,
             entry.id.as_str(),
             RowText {
@@ -1045,6 +893,7 @@ impl DiscoverView {
                 meta: Some(CardNumber::plain(provenance)),
                 line,
             },
+            first,
             RowParts {
                 action: Some(self.pick_control(entry, &id, ButtonRole::Neutral, cx)),
                 ..RowParts::default()
@@ -1055,7 +904,6 @@ impl DiscoverView {
     }
 
     fn pick_detail(&self, entry: &CatalogEntry, cx: &Context<Self>) -> Vec<AnyElement> {
-        let added = self.sources.read(cx).has_pick(&entry.id);
         let named = pick_in_library(self.sources.read(cx), entry).is_some();
         Self::detail(
             DetailPage {
@@ -1064,7 +912,7 @@ impl DiscoverView {
                 line: pick_line(entry),
                 address: Some(Self::pick_address(entry)),
                 control: self.pick_control(entry, "discover-detail", ButtonRole::Primary, cx),
-                caption: Some(self.install_caption(added, named, cx)),
+                caption: named.then_some(NAME_IN_LIBRARY),
                 trust: Some(Trust::Reviewed),
                 facts: vec![
                     ("Licence", visible_text(&entry.licence)),
@@ -1129,8 +977,6 @@ impl DiscoverView {
         plugin: &CatalogPlugin,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let added = plugin_kind(marketplace, plugin)
-            .is_some_and(|kind| self.sources.read(cx).has_plugin(&kind));
         Self::detail(
             DetailPage {
                 name: plugin_name(plugin),
@@ -1155,7 +1001,7 @@ impl DiscoverView {
                         cx,
                     ))
                     .into_any_element(),
-                caption: Some(self.install_caption(added, false, cx)),
+                caption: None,
                 trust: self.plugin_trust(marketplace, plugin, cx),
                 facts: Vec::new(),
                 status: Self::fit_line(marketplace, plugin, "discover-detail", cx)
@@ -1247,27 +1093,16 @@ impl DiscoverView {
         .into_any_element()
     }
 
-    fn skeleton_rows(&self, cx: &Context<Self>) -> AnyElement {
-        self.card_grid(
+    fn skeleton_rows() -> AnyElement {
+        Self::row_list(
             "discover-loading",
             (0..MAX_CARDS).map(|_| {
                 v_flex()
-                    .h(px(CARD_HEIGHT))
-                    .px_4()
+                    .px(px(PAGE_GUTTER))
                     .py_3()
-                    .gap_3()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .gap(px(10.))
-                            .items_center()
-                            .child(Skeleton::new().size_8().rounded_lg())
-                            .child(Skeleton::new().h(px(14.)).w(px(140.))),
-                    )
-                    .child(Skeleton::new().h(px(10.)).w_full())
-                    .child(Skeleton::new().h(px(10.)).w(px(180.)))
+                    .gap_2()
+                    .child(Skeleton::new().h(px(14.)).w(px(140.)))
+                    .child(Skeleton::new().h(px(10.)).w(px(320.)))
                     .into_any_element()
             }),
         )
@@ -1286,7 +1121,7 @@ impl DiscoverView {
     fn pick_rows(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let picks = self.picks.read(cx);
         if !picks.loaded() {
-            return (picks.refresh_state() != PicksRefresh::Failed).then(|| self.skeleton_rows(cx));
+            return (picks.refresh_state() != PicksRefresh::Failed).then(Self::skeleton_rows);
         }
         let entries = picks.picks();
         if entries.is_empty() {
@@ -1297,9 +1132,12 @@ impl DiscoverView {
         let state = self.picks.clone();
         let rows = v_flex()
             .gap(px(16.))
-            .child(self.card_grid(
+            .child(Self::row_list(
                 "discover-cards",
-                entries.into_iter().map(|entry| self.pick_row(entry, cx)),
+                entries
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, entry)| self.pick_row(entry, index == 0, cx)),
             ))
             .when(more > 0, |this| {
                 this.child(
@@ -1353,7 +1191,6 @@ impl DiscoverView {
                 .flex_wrap()
                 .gap(px(14.))
                 .items_start()
-                .child(Self::tile(&title, TileSize::Page, cx))
                 .child(
                     v_flex()
                         .flex_1()
@@ -1427,7 +1264,7 @@ impl DiscoverView {
         )
     }
 
-    /// Remove… beside Follow, while the Library holds a plugin source from this marketplace.
+    /// Remove beside Follow, while the Library holds a plugin source from this marketplace.
     fn remove_marketplace_button(
         &self,
         marketplace: &Marketplace,
@@ -1474,12 +1311,23 @@ impl DiscoverView {
                     plugins.iter().enumerate().map(|(index, plugin)| {
                         self.plugin_row(marketplace, plugin, index == 0, cx)
                     }),
-                    cx,
                 )
                 .role(Role::Group)
                 .aria_label(PLUGINS),
             )
             .children(self.show_more("discover-plugins-more", plugins.len(), picks.more_plugins()))
+            .into_any_element()
+    }
+
+    /// An item's own page has no toolbar: only the way back to `parent`.
+    fn back_header(&self, parent: String, compact: bool, cx: &Context<Self>) -> AnyElement {
+        self.window_drag
+            .apply(canvas_header("discover-toolbar"))
+            .when(compact, Styled::max_w_full)
+            .child(
+                back_link("discover-back", parent, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.escape(window, cx))),
+            )
             .into_any_element()
     }
 
@@ -1658,14 +1506,7 @@ impl Render for DiscoverView {
         let results = self.prepare_focus(listing, window, cx);
         self.install_drawn.set(false);
         let picks = self.picks.read(cx);
-        let width = window.viewport_size().width;
-        self.columns.set(if width >= px(THREE_COLUMNS_FROM) {
-            RESOURCE_GRID_COLUMNS_U16
-        } else if width >= px(TWO_COLUMNS_FROM) {
-            2
-        } else {
-            1
-        });
+        let compact = window.viewport_size().width < px(LIBRARY_COMPACT_WIDTH);
         let selected = picks.selected();
         let selected_result = picks
             .selected_key()
@@ -1704,23 +1545,29 @@ impl Render for DiscoverView {
                 this.escape(window, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectNextResource, window, cx| {
-                let rows = this.row_step(cx);
-                this.step_result(rows, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectPreviousResource, window, cx| {
-                let rows = this.row_step(cx);
-                this.step_result(-rows, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectResourceRight, window, cx| {
                 this.step_result(1, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SelectResourceLeft, window, cx| {
+            .on_action(cx.listener(|this, _: &SelectPreviousResource, window, cx| {
                 this.step_result(-1, window, cx);
             }))
             .size_full()
             .text_sm()
-            .bg(cx.theme().background)
-            .child(self.toolbar(trail, cx))
+            .bg(if detail_open {
+                cx.theme().colors.list
+            } else {
+                cx.theme().background
+            })
+            .child(match trail {
+                Some(mut trail) if detail_open => {
+                    trail.pop();
+                    self.back_header(
+                        trail.pop().unwrap_or_else(|| DISCOVER.to_owned()),
+                        compact,
+                        cx,
+                    )
+                }
+                trail => self.toolbar(trail, cx),
+            })
             .when(!inside, |this| this.children(self.refresh_banner(cx)))
             .child(
                 v_flex()
@@ -1736,10 +1583,16 @@ impl Render for DiscoverView {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            .p_6()
-                            .gap_6()
+                            .bg(cx.theme().colors.list)
                             .when(empty_search, Styled::justify_center)
-                            .children(content),
+                            .map(|this| {
+                                if detail_open {
+                                    this.pb_6()
+                                        .child(reader_column(compact).flex_none().children(content))
+                                } else {
+                                    this.px(px(PAGE_GUTTER)).py_5().gap_6().children(content)
+                                }
+                            }),
                     )
                     .vertical_scrollbar(&self.scroll),
             )

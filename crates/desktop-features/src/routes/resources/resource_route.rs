@@ -415,13 +415,14 @@ pub(crate) enum ResourceRouteEvent {
     LeaveVersionHistory,
     DeletionsEnded,
     ManageHarnesses,
+    /// Settings → Sources, where a source is updated.
+    ShowSources,
     ShowProject(String),
     OpenEvalSheet(ResourceId),
     SeeEvalCases(ResourceId),
     /// Version history's Open in Evals or Review in Evals: the skill on the Evals page.
     OpenInEvals(ResourceId),
     OpenResource(ResourceId),
-    ShowTag(String),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -447,7 +448,6 @@ pub(crate) struct ResourceRoute {
     mutation_state: Entity<MutationState>,
     plugin_copy_removal: Option<PluginCopyRemoval>,
     plugin_uninstall: Option<PluginUninstall>,
-    tag_rename: Option<tags::TagRename>,
     pub(crate) delete_sheet: Entity<delete::sheet::DeleteSheet>,
     awaiting_listing: Option<ResourceId>,
     pending_row_open: Option<(ResourceId, PendingRowOpen)>,
@@ -539,7 +539,6 @@ impl ResourceRoute {
             mutation_state,
             plugin_copy_removal: None,
             plugin_uninstall: None,
-            tag_rename: None,
             delete_sheet: cx.new(|_| delete::sheet::DeleteSheet::default()),
             awaiting_listing: None,
             pending_row_open: None,
@@ -572,7 +571,7 @@ impl ResourceRoute {
                     cx.emit(ResourceRouteEvent::ShowProject(project_id.to_owned()));
                 }
             }
-            LibrarySessionEvent::StatusUpdated => self.leave_vanished_tag_page(cx),
+            LibrarySessionEvent::StatusUpdated => self.drop_vanished_tag_filter(cx),
             LibrarySessionEvent::Query(_) => {}
         }
     }
@@ -645,7 +644,7 @@ impl ResourceRoute {
                 );
             }
             ResourceCollectionEvent::TagFilter(filter) => {
-                self.set_tag_filter(filter.clone(), false, cx);
+                self.set_tag_filter(filter.clone(), cx);
                 self.focus_collection(window, cx);
             }
             ResourceCollectionEvent::RemoveSourceFilter => {
@@ -655,9 +654,6 @@ impl ResourceRoute {
             ResourceCollectionEvent::TagSelected { tag, add } => {
                 self.tag_selected(tag, *add, window, cx);
             }
-            ResourceCollectionEvent::SwitchTag { turn_on } => self.switch_tag(*turn_on, window, cx),
-            ResourceCollectionEvent::RenameTag => self.rename_tag(window, cx),
-            ResourceCollectionEvent::RemoveTag => self.remove_tag(window, cx),
             ResourceCollectionEvent::RowAction(action) => {
                 self.handle_row_action(action, window, cx);
             }

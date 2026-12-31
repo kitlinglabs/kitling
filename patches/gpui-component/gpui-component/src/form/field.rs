@@ -349,6 +349,8 @@ impl RenderOnce for Field {
         };
         let a11y_label = self.a11y_label();
         let a11y_description = self.a11y_description();
+        // Two fields may fail at once; each error needs its own accessibility node.
+        let error_id = ElementId::from((self.id.clone(), "error"));
         let render_description = |builder: FieldBuilder, window: &mut Window, cx: &mut App| {
             div()
                 .min_w_0()
@@ -440,7 +442,7 @@ impl RenderOnce for Field {
                                 })
                                 .child(
                                     h_flex()
-                                        .id("error")
+                                        .id(error_id)
                                         .test_support()
                                         .role(Role::Alert)
                                         .aria_label(error.clone())

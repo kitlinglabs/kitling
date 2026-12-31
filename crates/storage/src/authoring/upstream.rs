@@ -334,6 +334,9 @@ pub struct UpstreamResolveInput {
     pub base_pin: UpstreamPin,
     pub pin: UpstreamPin,
     pub members: Vec<UpstreamResolveMember>,
+    /// The members the new version no longer has. Each keeps its copy, its baseline, and its
+    /// place in the source.
+    pub deleted: Vec<ResourceId>,
     pub approved_at_ms: i64,
     pub repoint: Option<UpstreamSourceKind>,
 }
@@ -663,8 +666,8 @@ where
         Ok((resources, replaced_revisions))
     }
 
-    /// Every member must carry a `HeadAndBundle` precondition that still holds and a decision for
-    /// every plan row.
+    /// Every member the new version has must carry a `HeadAndBundle` precondition that still
+    /// holds and a decision for every plan row.
     #[expect(
         clippy::too_many_lines,
         reason = "every member's bytes, baseline, and the pin move in one transaction"
@@ -692,11 +695,13 @@ where
             )
             .into());
         }
-        if stored.members.len() != input.members.len()
+        if stored.members.len() != input.members.len() + input.deleted.len()
             || input
                 .members
                 .iter()
-                .any(|member| stored.member(member.resource_id.as_str()).is_none())
+                .map(|member| &member.resource_id)
+                .chain(&input.deleted)
+                .any(|resource_id| stored.member(resource_id.as_str()).is_none())
         {
             return Err(ConflictError::new(
                 "The source's members changed since it was reviewed",

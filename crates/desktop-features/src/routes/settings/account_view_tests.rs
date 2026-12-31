@@ -83,7 +83,7 @@ fn expired_session_copy_asks_to_sign_in_again_without_alarm() {
     assert_eq!(guest.title, "Kitling account");
     assert_eq!(
         guest.detail,
-        "Optional. Kitling works fully without one, and your Library stays on this Mac. Later, an account will keep your Library in sync across your Macs."
+        "Optional. Later, it will keep your Library in sync across your Macs."
     );
     assert_eq!(
         guest.sign_in_role,

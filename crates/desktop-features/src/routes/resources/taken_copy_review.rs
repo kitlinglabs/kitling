@@ -193,8 +193,7 @@ impl Render for TakenCopyReview {
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(format!(
-                        "Using your Library’s version replaces the copy in {}. The old copy stays \
-                         in Version history.",
+                        "Replacing the copy in {} keeps the old one in Version history.",
                         self.harnesses
                     )),
             )

@@ -10,24 +10,21 @@ use runtime::custom_harness::{FolderCheck, NameProblem};
 use std::collections::BTreeMap;
 
 pub(crate) const ON_THIS_MAC: &str = "On this Mac";
-/// Said once under "On this Mac", instead of on every row.
-pub(crate) const ON_THIS_MAC_DETAIL: &str =
-    "Turn a harness on to deliver your Library to its config folder.";
 /// A harness on this Mac that is off.
 pub(crate) const FOUND_ON_THIS_MAC: &str = "Found on this Mac";
 /// The page's notice until the person confirms Setup, and its one action.
 pub(crate) const NO_HARNESSES_CHOSEN: &str = "No AI harnesses chosen yet";
 pub(crate) use crate::presenters::FINISH_SETUP;
 pub(crate) const NOT_INSTALLED: &str = "Not installed";
-pub(crate) const YOUR_OWN: &str = "Your own";
 
 pub(crate) const SKILLS_ONLY: &str = "Skills only";
 pub(crate) const ON: &str = "On";
 pub(crate) const TURN_OFF: &str = "Turn off";
 
-pub(crate) const ADD_A_HARNESS: &str = "Add a harness";
-pub(crate) const ADD_A_HARNESS_DETAIL: &str = "For another app that reads skill folders.";
 pub(crate) const ADD_HARNESS: &str = "Add harness";
+/// The button by "On this Mac" that opens the Add harness sheet.
+pub(crate) const CUSTOM_HARNESS: &str = "Custom harness";
+pub(crate) const ADD_CUSTOM_HARNESS: &str = "Add custom harness";
 
 pub(crate) const TAKES_EFFECT_ON_RESTART: &str = "Takes effect when Kitling restarts";
 pub(crate) const RESTART_NOW: &str = "Restart now";
@@ -123,8 +120,13 @@ pub(crate) fn missing_status(skills_only: bool) -> String {
 }
 
 /// The disclosure the harnesses not on this Mac sit behind.
-pub(crate) fn other_supported_label(count: usize) -> String {
-    format!("Other supported harnesses ({count})")
+/// The disclosure over the harnesses not on this Mac; with `none_found` they are all there is.
+pub(crate) fn other_supported_label(count: usize, none_found: bool) -> String {
+    if none_found {
+        format!("Supported harnesses ({count})")
+    } else {
+        format!("Other supported harnesses ({count})")
+    }
 }
 
 pub(crate) fn your_own_description(folder: &str, waits_for_restart: bool) -> String {
@@ -595,7 +597,11 @@ mod tests {
             missing_status(true),
             "Not found on this Mac, still enabled. Skills only"
         );
-        assert_eq!(other_supported_label(8), "Other supported harnesses (8)");
+        assert_eq!(
+            other_supported_label(8, false),
+            "Other supported harnesses (8)"
+        );
+        assert_eq!(other_supported_label(13, true), "Supported harnesses (13)");
     }
 
     #[test]

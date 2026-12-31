@@ -1,37 +1,34 @@
-//! The head of a Project's page: which Project, its tabs, and what it asks of the user.
+//! What a Project's page adds to the Library's: its name and actions in the toolbar, then, over
+//! the list, what it asks of the user and its tabs.
 //!
-//! A Project is a page, not a mode: the list under this header holds only what the repository
-//! adds, so the header says once that everything in the Library works there too. A Project that
-//! adds several kinds has a tab for each; one that adds a single kind says how many instead.
+//! A Project is a page, not a mode: its list holds only what the repository adds. A Project
+//! that adds several kinds has a tab for each.
 
 use crate::actions::{
     DismissTeamPlugins, OfferTeamPlugins, RefreshStatus, RemoveSelectedProject, ReviewProjectTrust,
 };
 use crate::features::menu::more_actions_button;
-use crate::features::page_header::PageHeader;
 use crate::presenters::join_names;
 use crate::routes::discover::discover_presenters::{PluginOffer, harness_names};
-use crate::routes::library::library_presenters::kind_count_label;
 use crate::routes::library::library_projection::KindFilter;
 use crate::shell::project_menu::{
     REMOVE_PROJECT_MENU_LABEL, SelectedProjectMenu, change_line, changes_to_commit_label,
     project_page_menu, workspace_path_label,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::notice::Notice;
-use desktop_ui::primitives::status::muted_line;
+use desktop_ui::tokens::PAGE_GUTTER;
 use engine::queries::{ResourceOffFilter, ResourceScope};
 use engine::read_models::{ProjectFolder, ProjectSummary, ResourcePage};
-use gpui::{AnyElement, App, Role, SharedString, Window, div, prelude::*};
-use gpui_base::TestSupportExt as _;
+use gpui::{AnyElement, App, SharedString, Window, prelude::*, px};
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
+    Sizable as _, StyledExt as _, h_flex,
     menu::DropdownMenu as _,
     tab::{Tab, TabBar},
+    tooltip::Tooltip,
+    v_flex,
 };
-
-pub(crate) const PROJECT_PAGE_LEAD: &str =
-    "Only what this project adds. Everything in your Library works here too.";
 /// The kinds a Project can add, in tab order, which is also a page's `kind_counts` order.
 const PROJECT_KINDS: [(&str, KindFilter); 4] = [
     ("Skills", KindFilter::Skill),
@@ -39,8 +36,8 @@ const PROJECT_KINDS: [(&str, KindFilter); 4] = [
     ("Commands", KindFilter::Command),
     ("Instructions", KindFilter::Instruction),
 ];
-pub(crate) const PROJECT_NOT_SYNCED_TITLE: &str = "Review files before syncing";
-pub(crate) const PROJECT_NOT_SYNCED_BODY: &str = "Review this project’s files to sync them to your other AI harnesses. Committed files stay untouched.";
+pub(crate) const PROJECT_NOT_SYNCED_TITLE: &str =
+    "Review this project’s files before syncing them to your other harnesses";
 pub(crate) const PROJECT_REVIEW_AND_SYNC: &str = "Review and sync";
 pub(crate) const PROJECT_MISSING_TITLE: &str = "Folder not found";
 pub(crate) const PROJECT_MISSING_BODY: &str =
@@ -162,18 +159,9 @@ impl ProjectKinds {
             .chain(kinds)
             .collect()
     }
-
-    /// "8 skills", for the Project whose one kind needs no tabs.
-    pub(crate) fn single_kind_label(&self) -> Option<String> {
-        if self.mixed() {
-            return None;
-        }
-        let index = self.present.iter().position(|present| *present)?;
-        Some(kind_count_label(PROJECT_KINDS[index].1, self.counts[index]))
-    }
 }
 
-/// The segmented control under the header, as wide as its tabs. `None` when the Project has one
+/// The segmented control over the list, as wide as its tabs. `None` when the Project has one
 /// kind, or none.
 pub(crate) fn project_tabs(
     kinds: &ProjectKinds,
@@ -206,60 +194,61 @@ pub(crate) fn project_tabs(
     )
 }
 
-pub(crate) fn render_project_page_header(
-    project: &ProjectSummary,
-    menu: SelectedProjectMenu,
-    count: Option<String>,
-    tabs: Option<TabBar>,
-    team_plugins: &[PluginOffer],
-    cx: &App,
-) -> AnyElement {
-    let name = SharedString::from(project.name.clone());
+/// The Project's name in the toolbar, as a kind's page has its own; hovered, it gives the
+/// folder.
+pub(crate) fn project_title(project: &ProjectSummary, cx: &App) -> impl IntoElement + use<> {
     let home = crate::routes::resources::resource_presenters::display_home(cx);
     let path = SharedString::from(workspace_path_label(&project.path, home.as_deref()));
-    let full_path = SharedString::from(project.path.clone());
-    let more = more_actions_button("project-page-more", PROJECT_MORE_ACTIONS, cx)
-        .dropdown_menu(move |popup, _: &mut Window, _| project_page_menu(popup, menu));
-    let project_banner = ProjectBanner::of(project);
-    PageHeader::new(
-        "project-page-header",
-        format!("Project {}", project.name),
+    heading(
         "project-page-title",
-        name,
-        Icon::new(IconName::FolderClosed),
+        domain::trust::visible_text(&project.name),
+        1,
     )
-    // Its dots, not its button's padding, end at the gutter.
-    .action(div().mr_neg_2().child(more))
-    .when_some(count, PageHeader::count)
-    .child(
-        div()
-            .id("project-page-path")
-            .test_support()
-            .role(Role::Label)
-            .aria_label(full_path.clone())
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx)
-            })
-            .min_w_0()
-            .truncate()
-            .text_xs()
-            .text_color(cx.theme().muted_foreground)
-            .child(path),
+    .aria_description(path.clone())
+    .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
+    .min_w_0()
+    .truncate()
+    .text_base()
+    .font_semibold()
+}
+
+/// The Project's own actions, last in the toolbar.
+pub(crate) fn project_more_actions(
+    menu: SelectedProjectMenu,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    more_actions_button("project-page-more", PROJECT_MORE_ACTIONS, cx)
+        .dropdown_menu(move |popup, _: &mut Window, _| project_page_menu(popup, menu))
+}
+
+/// Over the Project's list: what it asks of the user, then its tabs. `None` when it asks
+/// nothing and has one kind.
+pub(crate) fn render_project_canvas(
+    project: &ProjectSummary,
+    tabs: Option<TabBar>,
+    team_plugins: &[PluginOffer],
+) -> Option<AnyElement> {
+    let banner = ProjectBanner::of(project).map_or_else(
+        || (!team_plugins.is_empty()).then(|| render_team_plugins_banner(project, team_plugins)),
+        |banner| Some(render_banner(banner, project)),
+    );
+    if banner.is_none() && tabs.is_none() {
+        return None;
+    }
+    Some(
+        v_flex()
+            .id("project-page-canvas")
+            .flex_none()
+            .w_full()
+            .gap_3()
+            .px(px(PAGE_GUTTER))
+            .pt_3()
+            .pb_2()
+            .children(banner)
+            // In a row, the tabs are as wide as their labels.
+            .children(tabs.map(|tabs| h_flex().child(tabs)))
+            .into_any_element(),
     )
-    // The lead holds only while the folder can be read; the banner says why it can't.
-    .when(project.folder.is_present(), |this| {
-        this.child(muted_line("project-page-lead", PROJECT_PAGE_LEAD, cx).pt_1())
-    })
-    .when_some(project_banner, |this, banner| {
-        this.child(render_banner(banner, project))
-    })
-    .when(
-        project_banner.is_none() && !team_plugins.is_empty(),
-        |this| this.child(render_team_plugins_banner(project, team_plugins)),
-    )
-    // In a row, the tabs are as wide as their labels.
-    .when_some(tabs, |this, tabs| this.child(h_flex().pt_2().child(tabs)))
-    .into_any_element()
 }
 
 fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement {
@@ -277,7 +266,7 @@ fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement 
         }
         ProjectBanner::NotSynced => (
             PROJECT_NOT_SYNCED_TITLE.to_owned(),
-            Some(PROJECT_NOT_SYNCED_BODY.to_owned()),
+            None,
             app_button("project-review-and-sync", ButtonRole::Primary)
                 .label(PROJECT_REVIEW_AND_SYNC)
                 .on_click(|_, window, cx| {
@@ -318,7 +307,7 @@ fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement 
     Notice::new("project-page-banner", title)
         .when_some(body, Notice::body)
         .action(action)
-        .mt_2()
+        .slim()
         .into_any_element()
 }
 
@@ -396,7 +385,7 @@ fn render_team_plugins_banner(project: &ProjectSummary, offers: &[PluginOffer]) 
                     window.dispatch_action(Box::new(OfferTeamPlugins), cx);
                 }),
         )
-        .mt_2()
+        .slim()
         .into_any_element()
 }
 
@@ -445,17 +434,14 @@ mod tests {
                 ("Instructions", KindFilter::Instruction, 1),
             ]
         );
-        assert_eq!(mixed.single_kind_label(), None);
     }
 
     #[test]
-    fn a_project_of_one_kind_has_a_count_and_no_tabs() {
+    fn a_project_of_one_kind_has_no_tabs() {
         let skills = kinds(None, [8, 0, 0, 0], "");
         assert_eq!(skills.tabs(KindFilter::All), []);
-        assert_eq!(skills.single_kind_label().as_deref(), Some("8 skills"));
         let empty = kinds(None, [0; 4], "");
         assert_eq!(empty.tabs(KindFilter::All), []);
-        assert_eq!(empty.single_kind_label(), None);
     }
 
     #[test]

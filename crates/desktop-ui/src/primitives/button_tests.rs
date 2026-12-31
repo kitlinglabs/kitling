@@ -94,7 +94,6 @@ impl Render for BoundPage {
                     .on_click(count()),
             )
             .child(external_link("link", "Guide", "https://kitling.app").on_click(count()))
-            .child(tag_button("tag").label("review").on_click(count()))
     }
 }
 
@@ -112,7 +111,7 @@ fn every_kitling_button_is_pressed_by_keys_its_page_binds(cx: &mut gpui::TestApp
         let activations = activations.clone();
         move |_, _| BoundPage { activations }
     });
-    for (index, id) in ["button", "toolbar", "link", "tag"].into_iter().enumerate() {
+    for (index, id) in ["button", "toolbar", "link"].into_iter().enumerate() {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             window.focus_next(cx);

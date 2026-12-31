@@ -5,26 +5,23 @@
 //! the open Library, which must be new. Each shows what happened on one status line under its
 //! controls, in plain words.
 
-use crate::features::settings_layout::settings_row;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::shell::desktop_shell::MutationState;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, busy_line, status_line};
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{
-    App, Context, Entity, IntoElement, PathPromptOptions, Render, Role, Subscription, Task, Window,
-    div, prelude::*,
+    App, Context, Entity, IntoElement, PathPromptOptions, Render, Subscription, Task, Window, div,
+    prelude::*,
 };
-use gpui_base::TestSupportExt as _;
-use gpui_component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_flex};
+use gpui_component::{Disableable as _, IconName, h_flex, v_flex};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use std::path::{Path, PathBuf};
 
 const EXTENSION: &str = "kitling-library";
 
 const SUGGESTED_NAME: &str = "Kitling Library.kitling-library";
-
-pub(crate) const EXPORT_HINT: &str = "On your other Mac: Settings → General → Export Library.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Transfer {
@@ -361,14 +358,13 @@ impl LibraryFileView {
         &self,
         transfer: Transfer,
         label: &'static str,
-        role: ButtonRole,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let id = match transfer {
             Transfer::Export => "export-library",
             Transfer::Import => "import-library",
         };
-        app_button(id, role)
+        app_button(id, ButtonRole::Neutral)
             .label(label)
             .loading(self.status == TransferStatus::Working(transfer))
             .disabled(!self.available(cx))
@@ -384,28 +380,14 @@ impl Render for LibraryFileView {
         match self.placement {
             Placement::Settings => v_flex()
                 .gap_2()
-                .child(settings_row(
-                    "library-file-group",
-                    "Move to another Mac",
-                    "Save your Library as one file, then import it into a new Library on the \
-                     other Mac.",
-                    // Stacked, so the pair fits beside the description at every width.
-                    v_flex()
-                        .gap_2()
-                        .items_end()
-                        .child(self.transfer_button(
-                            Transfer::Export,
-                            "Export Library",
-                            ButtonRole::Neutral,
-                            cx,
-                        ))
-                        .child(self.transfer_button(
-                            Transfer::Import,
-                            "Import Library",
-                            ButtonRole::Neutral,
-                            cx,
-                        )),
-                ))
+                .child(
+                    SettingRow::new("library-file-group", "Move to another Mac").field(
+                        h_flex()
+                            .gap_2()
+                            .child(self.transfer_button(Transfer::Export, "Export Library", cx))
+                            .child(self.transfer_button(Transfer::Import, "Import Library", cx)),
+                    ),
+                )
                 .children(status)
                 .into_any_element(),
             Placement::Setup if a_second_import_would_be_refused => v_flex()
@@ -421,22 +403,7 @@ impl Render for LibraryFileView {
                         .items_center()
                         .flex_wrap()
                         .child(div().text_sm().child("Moving from another Mac?"))
-                        .child(self.transfer_button(
-                            Transfer::Import,
-                            "Import a Library file",
-                            ButtonRole::Neutral,
-                            cx,
-                        )),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .id("setup-library-file-hint")
-                        .test_support()
-                        .role(Role::Note)
-                        .aria_label(EXPORT_HINT)
-                        .child(EXPORT_HINT),
+                        .child(self.transfer_button(Transfer::Import, "Import a Library file", cx)),
                 )
                 .children(status)
                 .into_any_element(),

@@ -392,7 +392,7 @@ fn an_edited_prompt_is_marked_in_the_list(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_empty_editor_pane_offers_a_new_prompt(cx: &mut gpui::TestAppContext) {
+fn a_search_with_no_matches_still_offers_a_new_prompt(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let (view, cx) = cx.add_window_view(|window, cx| {
         let library = crate::routes::library::library_session_controller::LibrarySessionController::unattached(window, cx);
@@ -407,7 +407,7 @@ fn the_empty_editor_pane_offers_a_new_prompt(cx: &mut gpui::TestAppContext) {
     });
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
-        let action = desktop_ui::rendered_node(window, "new-prompt-from-pane");
+        let action = desktop_ui::rendered_node(window, "new-prompt");
         assert_eq!(action.role(), Some(gpui::Role::Button));
         assert_eq!(action.label(), Some("New prompt"));
     });

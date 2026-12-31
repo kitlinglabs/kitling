@@ -21,7 +21,6 @@ pub(crate) struct LibraryNavigationState {
     pub(crate) harness: Option<HarnessId>,
     pub(crate) only_off: bool,
     pub(crate) tag: Option<engine::queries::ResourceTagFilter>,
-    pub(crate) tag_page: bool,
     pub(crate) source: Option<crate::routes::library::library_route::SourceFilter>,
     pub(crate) activity: ActivityWindow,
     pub(crate) sort: ResourceSort,
@@ -36,7 +35,6 @@ impl LibraryNavigationState {
             harness: None,
             only_off: false,
             tag: None,
-            tag_page: false,
             source: None,
             activity: ActivityWindow::Days30,
             sort: DEFAULT_RESOURCE_SORT,
@@ -53,7 +51,6 @@ impl LibraryRoute {
             harness: self.model.harness_filter,
             only_off: self.model.only_off,
             tag: self.model.tag_filter.clone(),
-            tag_page: self.model.tag_page,
             source: self.model.source_filter.clone(),
             activity: self.model.activity_window,
             sort: self.model.resource_sort,
@@ -71,7 +68,6 @@ impl LibraryRoute {
         self.model.harness_filter = state.harness;
         self.model.only_off = state.only_off;
         self.model.tag_filter.clone_from(&state.tag);
-        self.model.tag_page = state.tag_page;
         self.model.source_filter.clone_from(&state.source);
         self.model.activity_window = state.activity;
         self.model.resource_sort = state.sort;

@@ -568,10 +568,8 @@ fn set_aside_line(overview: &UsageOverview) -> Option<String> {
     match (off, manual) {
         (0, 0) => None,
         (off, 0) => Some(format!("{} turned off", resources(off))),
-        (0, manual) => Some(format!(
-            "{} run only when you ask, so they load nothing until called",
-            resources(manual)
-        )),
+        (0, 1) => Some("1 resource runs only when you ask".to_owned()),
+        (0, manual) => Some(format!("{} run only when you ask", resources(manual))),
         (off, manual) => Some(format!(
             "{} turned off, {} run only when you ask",
             resources(off),
@@ -825,9 +823,7 @@ impl UsageNotice {
             Self::Unavailable => {
                 "None of your AI harnesses report usage. Claude Code and Codex do.".to_owned()
             }
-            Self::NoSessionsYet => {
-                "No sessions recorded yet. Usage appears as you work.".to_owned()
-            }
+            Self::NoSessionsYet => "No sessions recorded yet".to_owned(),
         }
     }
 

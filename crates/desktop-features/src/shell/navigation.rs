@@ -50,41 +50,30 @@ pub(crate) const fn page_for_kind(kind: domain::resource::ResourceKind) -> Route
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettingsPage {
     General,
-    Appearance,
     Harnesses,
     Sources,
     Agents,
     Evals,
-    Account,
     About,
 }
 
 impl SettingsPage {
-    pub(crate) const APP_PAGES: [Self; 2] = [Self::General, Self::Appearance];
-    pub(crate) const LIBRARY_PAGES: [Self; 4] =
-        [Self::Harnesses, Self::Sources, Self::Agents, Self::Evals];
-    pub(crate) const ACCOUNT_PAGES: [Self; 2] = [Self::Account, Self::About];
-
-    pub(crate) fn all() -> impl Iterator<Item = Self> {
-        [
-            Self::APP_PAGES.as_slice(),
-            Self::LIBRARY_PAGES.as_slice(),
-            Self::ACCOUNT_PAGES.as_slice(),
-        ]
-        .into_iter()
-        .flatten()
-        .copied()
-    }
+    pub(crate) const ALL: [Self; 6] = [
+        Self::General,
+        Self::Harnesses,
+        Self::Sources,
+        Self::Agents,
+        Self::Evals,
+        Self::About,
+    ];
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::General => "General",
-            Self::Appearance => "Appearance",
             Self::Harnesses => "Harnesses",
             Self::Sources => "Sources",
             Self::Agents => "Agent access",
             Self::Evals => "Evals",
-            Self::Account => "Account",
             Self::About => "About",
         }
     }
@@ -92,18 +81,19 @@ impl SettingsPage {
     /// Words people look for the page by, besides its label.
     pub(crate) const fn search_words(self) -> &'static str {
         match self {
-            Self::General | Self::Harnesses | Self::Evals => "settings",
-            Self::Appearance => "settings theme dark light mode",
+            Self::General => {
+                "settings appearance theme dark light mode layout export import account sign in"
+            }
+            Self::Harnesses | Self::Evals => "settings",
             Self::Sources => "settings git repositories plugins updates",
             Self::Agents => "settings mcp command line cli connect",
-            Self::Account => "settings sign in",
             Self::About => "settings version update help",
         }
     }
 
     pub(crate) const fn description(self) -> Option<&'static str> {
         match self {
-            Self::General | Self::Appearance | Self::Account | Self::About => None,
+            Self::General | Self::About => None,
             Self::Harnesses => Some("Choose which AI harnesses Kitling delivers your Library to."),
             Self::Sources => Some("Git repositories and plugins Kitling checks for updates."),
             Self::Agents => Some("Control how AI harnesses connect to and change your Library."),
@@ -114,12 +104,10 @@ impl SettingsPage {
     pub(crate) fn icon_path(self) -> SharedString {
         let name = match self {
             Self::General => IconName::Settings,
-            Self::Appearance => IconName::Palette,
             Self::Harnesses => IconName::Network,
             Self::Sources => IconName::Globe,
             Self::Agents => IconName::SquareTerminal,
             Self::Evals => return crate::features::sidebar::EVALS_ICON_PATH.into(),
-            Self::Account => IconName::User,
             Self::About => IconName::Info,
         };
         name.path()
@@ -178,17 +166,13 @@ mod tests {
     #[test]
     fn settings_navigation_has_a_stable_page_order() {
         assert_eq!(
-            SettingsPage::all()
-                .map(SettingsPage::label)
-                .collect::<Vec<_>>(),
-            vec![
+            SettingsPage::ALL.map(SettingsPage::label),
+            [
                 "General",
-                "Appearance",
                 "Harnesses",
                 "Sources",
                 "Agent access",
                 "Evals",
-                "Account",
                 "About",
             ]
         );

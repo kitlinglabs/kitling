@@ -1,4 +1,4 @@
-//! The toasts about where Setup is. Before Setup is confirmed, a Resource saved or installed is
+//! The toasts about where Setup is. Before Setup is confirmed, a Resource installed is
 //! in the Library but reaches no harness yet; once it is confirmed, a harness found on this Mac
 //! is offered the Library once. Both float bottom-right in the window's notification layer, inform
 //! rather than warn, and stay until answered. Pushing one again replaces it, so they never stack.
@@ -50,8 +50,8 @@ pub(crate) fn offer_now(
     engine::harness_catalog::harnesses_to_offer(detected, enabled, offered)
 }
 
-/// After a new Resource's first save or an install, before Setup is confirmed: it is in the
-/// Library but no harness gets it yet. Finish setup closes the toast and opens Setup.
+/// After an install, before Setup is confirmed: it is in the Library but no harness gets it yet.
+/// Finish setup closes the toast and opens Setup.
 pub(crate) fn show_not_delivered(window: &mut Window, cx: &mut App) {
     if SetupStageModel::get(cx).read(cx).stage() != SetupStage::NotSetUp {
         return;

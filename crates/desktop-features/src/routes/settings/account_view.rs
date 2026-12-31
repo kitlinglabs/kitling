@@ -1,6 +1,6 @@
-//! The Account settings page as its own GPUI view.
+//! The Account group of Settings › General as its own GPUI view.
 
-use crate::features::settings_layout::settings_group;
+use crate::features::settings_layout::settings_panel;
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::settings::settings_route::SettingsRoute;
 use desktop_app::account::{
@@ -35,7 +35,7 @@ const fn guest_account_copy(session_expired: bool) -> GuestAccountCopy {
     } else {
         GuestAccountCopy {
             title: "Kitling account",
-            detail: "Optional. Kitling works fully without one, and your Library stays on this Mac. Later, an account will keep your Library in sync across your Macs.",
+            detail: "Optional. Later, it will keep your Library in sync across your Macs.",
             sign_in_label: "Sign in",
             sign_in_role: ButtonRole::Neutral,
         }
@@ -163,10 +163,7 @@ impl AccountView {
             }
             AccountSessionState::Loading => self.render_account_loading(cx),
         };
-        // One box under the page's own "Account" heading, so it needs no section heading.
-        settings_group("settings-section-account")
-            .accessibility_label("Account")
-            .child(state_content)
+        settings_panel("Account").child(state_content)
     }
 
     fn begin_browser_auth(&self, mode: BrowserAuthMode, cx: &mut Context<Self>) {

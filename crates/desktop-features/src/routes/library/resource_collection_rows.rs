@@ -53,7 +53,7 @@ struct RowDisplay {
     show_usage: bool,
     /// Only where kinds mix (a Project's All tab): a single-kind page is its kind.
     show_kind: bool,
-    /// Settings › Appearance, Compact list: name and description on one line.
+    /// Settings › General, Compact list: name and description on one line.
     compact: bool,
 }
 
@@ -283,6 +283,8 @@ impl ResourceCollectionView {
                     }),
                 )
                 .track_scroll(&scroll)
+                // With the first row's own, the space between two rows of cards.
+                .pt_2()
                 .w_full()
                 .h_full(),
             )
@@ -368,6 +370,7 @@ impl ResourceCollectionView {
                     .items_center()
                     .gap_2()
                     .min_w_0()
+                    .pr_6()
                     .when(display.show_kind, |this| {
                         this.child(
                             div()
@@ -381,11 +384,10 @@ impl ResourceCollectionView {
                                 )),
                         )
                     })
-                    .child(
-                        Self::render_row_heading(labels, source, wants_more_tools, cx)
-                            .flex_1()
-                            .pr_6(),
-                    ),
+                    .child(Self::render_row_heading(labels, source, wants_more_tools, cx).flex_1())
+                    .when(display.show_usage, |this| {
+                        this.child(Self::render_usage(labels, &row.insights, None, cx))
+                    }),
             )
             .child(
                 // A card has room for two lines of description; list rows keep one.
@@ -408,14 +410,6 @@ impl ResourceCollectionView {
                     .text_ellipsis()
                     .child(description),
             )
-            .when(display.show_usage, |this| {
-                this.child(h_flex().mt_auto().justify_end().child(Self::render_usage(
-                    labels,
-                    &row.insights,
-                    None,
-                    cx,
-                )))
-            })
             .block_mouse_except_scroll()
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -497,8 +491,8 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// Neutral inline "Off" pill for a mixed list (Tag pages, Search) so Off resources stand
-    /// apart from active ones without colour alone.
+    /// Neutral inline "Off" pill for a mixed list, so Off resources stand apart from
+    /// active ones without colour alone.
     fn render_off_pill(id: ElementId) -> gpui::AnyElement {
         div()
             .id((id.clone(), "tooltip"))

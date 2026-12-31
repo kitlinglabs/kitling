@@ -8,9 +8,14 @@ use super::{
     SAVE_CONTEXT_REQUEST, load_subject,
 };
 use crate::features::collection_route::{
-    COLLECTION_HEADER_HEIGHT, ListColumn, ListColumnIds, ListMove, PaneLayout, PaneWidths,
-    StackedPane, centered_pane, centered_state, collection_row, first_read_loading,
-    move_list_focus, pane_toolbar, render_list_column, route_root, split_or_stacked,
+    COLLECTION_HEADER_HEIGHT, LIST_COLUMN_MIN_WIDTH, ListColumn, ListColumnIds, ListMove,
+    PaneLayout, PaneWidths, StackedPane, centered_pane, centered_state, collection_row,
+    first_read_loading, move_list_focus, new_button, render_list_column, route_root,
+    split_or_stacked,
+};
+use crate::features::document_canvas::{
+    CONTROL_GLYPH_INSET, back_link, canvas_divider, canvas_header, canvas_title, canvas_title_row,
+    compact_canvas_header, reader_column,
 };
 use crate::features::harness_uses::{UseSubject, use_in_button};
 use crate::features::menu::{more_actions_button, view_item};
@@ -24,10 +29,9 @@ use desktop_ui::primitives::button::{
 use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
-use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{Tone, badge, text_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
-use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_COMPACT_ROW_HEIGHT};
+use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
 use domain::prompt_context::ContextFileStatus;
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, Render, Role, SharedString, Stateful, Window, div,
@@ -48,11 +52,10 @@ use gpui_component::{
 const CONTEXT_ROW_HEIGHT: f32 = RESOURCE_COMPACT_ROW_HEIGHT;
 const CONTEXT_PANES: PaneWidths = PaneWidths {
     list: 280.,
-    list_min: 200.,
+    list_min: LIST_COLUMN_MIN_WIDTH,
     list_max: 440.,
     detail_min: 380.,
 };
-const CONTEXT_READER_MAX_WIDTH: f32 = 820.;
 const CONTEXT_PARTS_MAX_HEIGHT: f32 = 300.;
 const CONTEXTS_LOAD_FAILED: &str = "Couldn’t load contexts";
 const CONTEXT_LOAD_FAILED: &str = "Couldn’t open this context";
@@ -157,8 +160,21 @@ impl ContextView {
                         "No contexts in this project"
                     },
                 ));
+        // A Project's page leaves out other Projects' Contexts, which the read still counts.
+        let total = if count == self.collections.entries().len() {
+            self.collections.total_count()
+        } else {
+            count
+        };
         render_list_column(
             ListColumn {
+                layout: self.pane_layout,
+                total,
+                new_item: new_button("new-context", "New context", false).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.create_collection(window, cx);
+                    },
+                )),
                 ids: ListColumnIds {
                     title: "Contexts",
                     search: "context-search-control",
@@ -168,7 +184,8 @@ impl ContextView {
                     list: "context-list",
                     rows: "context-list-rows",
                     load_more: "load-more-contexts",
-                    load_more_noun: "contexts",
+                    singular_noun: "context",
+                    plural_noun: "contexts",
                     key_context: CONTEXT_LIST_CONTEXT,
                 },
                 window_drag: &self.window_drag,
@@ -269,46 +286,55 @@ impl ContextView {
         )
     }
 
-    fn render_detail_toolbar(&self, cx: &Context<Self>) -> Div {
-        let actions = h_flex().min_w_0().gap_1();
-        let actions = if self.detail.is_some() {
-            actions
-                .children(self.render_use_in(cx))
-                .child(
-                    copy_button(
-                        "copy-context",
-                        "Copy context",
-                        self.shows_copied(Copied::Context),
-                        cx,
-                    )
-                    .tooltip("Copy the context as it loads into a session")
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_context(cx))),
+    /// The title row: the Context's name with its actions beside it.
+    fn render_title_row(&self, title: String, cx: &Context<Self>) -> Stateful<Div> {
+        let title =
+            canvas_title("context-detail-title", title).track_focus(&self.detail_title_focus);
+        let actions = h_flex()
+            .flex_none()
+            .gap_1()
+            .mr(px(-CONTROL_GLYPH_INSET))
+            .children(self.render_use_in(cx))
+            .child(
+                copy_button(
+                    "copy-context",
+                    "Copy context",
+                    self.shows_copied(Copied::Context),
+                    cx,
                 )
-                .child(self.render_context_menu(cx))
-        } else {
-            actions
-        };
-        pane_toolbar(&self.window_drag, self.render_back_to_list(cx), actions)
+                .tooltip("Copy the context as it loads into a session")
+                .on_click(cx.listener(|this, _, _, cx| this.copy_context(cx))),
+            )
+            .child(self.render_context_menu(cx));
+        self.window_drag.apply(match self.render_back_to_list(cx) {
+            Some(back) => compact_canvas_header("context", back).child(
+                canvas_title_row("context-title-row")
+                    .child(title)
+                    .child(actions),
+            ),
+            None => canvas_header("context-title-row")
+                .child(title)
+                .child(actions),
+        })
     }
 
     fn render_back_to_list(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         (self.pane_layout == PaneLayout::Stacked).then(|| {
-            icon_button(
-                "back-to-contexts",
-                "Back to contexts",
-                IconName::ArrowLeft,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx)))
+            back_link("back-to-contexts", "Contexts", cx)
+                .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx)))
         })
     }
 
-    fn render_heading(&self, notes: &[NoteRow], files: &[FileRow], cx: &Context<Self>) -> Div {
+    /// Under the title: its Project and what loading it costs, then the description. `None` when
+    /// there is none of it.
+    fn render_summary(
+        &self,
+        description: String,
+        notes: &[NoteRow],
+        files: &[FileRow],
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let theme = cx.theme();
-        let (title, description) = self.detail.as_ref().map_or_else(
-            || (String::new(), String::new()),
-            |detail| (detail.title.clone(), detail.description.clone()),
-        );
         // An empty Context loads only its wrapper: the size waits until there is content.
         let size = (!notes.is_empty() || !files.is_empty())
             .then(|| format!("~{}", tokens_label(self.loaded_token_count(notes, files))));
@@ -317,33 +343,31 @@ impl ContextView {
             .flatten()
             .collect::<Vec<_>>()
             .join(", ");
-        v_flex()
-            .gap_1()
-            .child(
-                heading("context-detail-title", title, 2)
-                    .text_2xl()
-                    .font_semibold()
-                    .track_focus(&self.detail_title_focus),
-            )
-            .when(!description.trim().is_empty(), |this| {
-                this.child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(description),
-                )
-            })
-            .when(!info.is_empty(), |this| {
-                this.child(
-                    div()
-                        .id("context-info-line")
-                        .role(Role::Status)
-                        .aria_label(info.clone())
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(info),
-                )
-            })
+        let described = !description.trim().is_empty();
+        (described || !info.is_empty()).then(|| {
+            v_flex()
+                .flex_none()
+                .gap_1()
+                .when(!info.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .id("context-info-line")
+                            .role(Role::Status)
+                            .aria_label(info.clone())
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(info),
+                    )
+                })
+                .when(described, |this| {
+                    this.child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(description),
+                    )
+                })
+        })
     }
 
     pub(super) fn loaded_token_count(&self, notes: &[NoteRow], files: &[FileRow]) -> u64 {
@@ -366,9 +390,9 @@ impl ContextView {
             .mb_1()
             .child(
                 div()
-                    .text_xs()
+                    .text_sm()
                     .font_semibold()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(cx.theme().foreground)
                     .child(title),
             )
             .children(action)
@@ -616,12 +640,9 @@ impl ContextView {
             )
             .when(notes.is_empty(), |this| {
                 this.child(
-                    text_line(
-                        "context-notes-empty",
-                        "No notes yet. Add what a session needs to know: the goal, rules, and mistakes to avoid.",
-                    )
-                    .text_sm()
-                    .text_color(theme.muted_foreground),
+                    text_line("context-notes-empty", "Add goals or rules.")
+                        .text_sm()
+                        .text_color(theme.muted_foreground),
                 )
             })
             .child(Self::render_section_header("Files", add_files, cx))
@@ -644,9 +665,9 @@ impl ContextView {
                     text_line(
                         "context-files-empty",
                         if has_project {
-                            "No files. Files you add are read fresh every time the context loads."
+                            "Files you add are read fresh every time the context loads."
                         } else {
-                            "Files come from a project folder. Choose a project to add them."
+                            "Link a project to attach files."
                         },
                     )
                     .text_sm()
@@ -783,13 +804,13 @@ impl ContextView {
     }
 
     fn render_detail(&self, cx: &Context<Self>) -> AnyElement {
-        if self.detail.is_none() {
+        let Some(detail) = &self.detail else {
             return centered_pane(
                 &self.window_drag,
                 self.render_back_to_list(cx),
                 self.render_detail_placeholder(cx),
             );
-        }
+        };
         // Built when the open Context changed: the heading and the lists read the same rows.
         let notes = self.note_rows();
         let files = self.file_rows();
@@ -798,17 +819,14 @@ impl ContextView {
             .flex_col()
             .size_full()
             .min_w_0()
-            .child(self.render_detail_toolbar(cx))
+            .bg(cx.theme().colors.list)
+            .child(self.render_title_row(detail.title.clone(), cx))
             .child(
-                div()
+                reader_column(self.pane_layout == PaneLayout::Stacked)
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .w_full()
-                    .max_w(px(CONTEXT_READER_MAX_WIDTH))
-                    .self_center()
-                    .px(px(PAGE_GUTTER))
                     .pb_6()
                     // A re-read that failed keeps the Context shown and says so above it.
                     .when(
@@ -825,7 +843,12 @@ impl ContextView {
                     .when_some(self.error.clone(), |this, error| {
                         this.child(div().pb_3().child(Alert::error("context-error", error)))
                     })
-                    .child(self.render_heading(notes, files, cx))
+                    // The hairline ends the summary: right under the title it would read as a
+                    // toolbar's, out of line with the list's.
+                    .when_some(
+                        self.render_summary(detail.description.clone(), notes, files, cx),
+                        |this, summary| this.child(summary).child(canvas_divider(cx).mt_3()),
+                    )
                     .child(self.render_parts(notes, files, cx))
                     .children(self.render_note_editor(cx)),
             )
@@ -842,7 +865,7 @@ impl ContextView {
                 EmptyState::new(
                     "contexts-empty-state",
                     "No contexts yet",
-                    "Save the background a task needs, like a project’s rules and files, and load it into any AI session.",
+                    "Save notes and files to load into any AI session.",
                 )
                 .action(
                     h_flex()

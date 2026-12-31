@@ -13,22 +13,21 @@ pub(crate) mod state;
 use crate::{
     actions::CancelEditor,
     actions::SaveResource,
+    features::document_canvas::{
+        CONTROL_GLYPH_INSET, canvas_divider, canvas_header, canvas_title, reader_column,
+        warning_strip, warning_words,
+    },
     features::harness_stack::HarnessAvatarStack,
     features::menu::more_actions_button,
-    features::resource_components::{kind_label, kind_tile},
+    features::resource_components::kind_label,
     presenters::join_names,
-    routes::resources::resource_presenters::{self, SHOW_IN_FINDER},
-    routes::resources::resource_route::detail_view::{
-        body::{frontmatter_band, reader_column},
-        facts::{FACT_BUTTON_PADDING, FACT_LABEL_WIDTH, fact_row},
-        header::{CONTROL_GLYPH_INSET, panel_header, panel_title},
-    },
+    routes::resources::resource_presenters::{self, SHOW_IN_FINDER, some_harnesses},
 };
 use controller::resource_editor_scroll_host;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use desktop_ui::primitives::button::{
-    ButtonRole, binding_keystroke, button as app_button, icon_button, quiet_button,
-    quiet_open_button, toolbar_button,
+    ButtonRole, CHIP_HEIGHT, binding_keystroke, button as app_button, icon_button, quiet_button,
+    quiet_chip_button, toolbar_button,
 };
 use desktop_ui::primitives::document_accessibility::document_accessibility;
 use desktop_ui::primitives::heading::heading;
@@ -36,8 +35,7 @@ use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::sheet_window::grouped_form_section;
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::{PAGE_GUTTER, WINDOW_TOOLBAR_HEIGHT};
-use domain::resource::ResourceKind;
+use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, PAGE_GUTTER};
 use editor_controller::ResourceEditorController;
 use engine::insights::usage_overview::INSTRUCTION_LINES_GUIDANCE;
 use gpui::{
@@ -112,7 +110,8 @@ impl ResourceEditorBodyView {
 }
 
 impl Render for ResourceEditorBodyView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = window.viewport_size().width < px(LIBRARY_COMPACT_WIDTH);
         let Some(view) = self.view.upgrade() else {
             return div().into_any_element();
         };
@@ -121,6 +120,7 @@ impl Render for ResourceEditorBodyView {
             self.mode,
             self.host,
             (self.host == ResourceEditorHost::InlinePage).then_some(&self.window_drag),
+            compact,
             cx,
         );
         match self.host {
@@ -139,11 +139,12 @@ fn render_resource_editor_body(
     mode: ResourceEditorMode,
     host: ResourceEditorHost,
     window_drag: Option<&WindowDrag>,
+    compact: bool,
     cx: &App,
 ) -> gpui::AnyElement {
     let editor = view.read(cx).state.read(cx);
     if let Some(context) = &editor.instruction_context {
-        return render_instruction_editor(view, editor, context, host, window_drag, cx);
+        return render_instruction_editor(view, editor, context, host, window_drag, compact, cx);
     }
     let create_dialog = mode == ResourceEditorMode::CreateDialog;
     let save_view = view.clone();
@@ -188,16 +189,18 @@ fn render_resource_editor_body(
         .into_any_element()
 }
 
+#[expect(clippy::too_many_lines, reason = "One page, read top to bottom")]
 fn render_instruction_editor(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
     context: &state::InstructionEditorContext,
     host: ResourceEditorHost,
     window_drag: Option<&WindowDrag>,
+    compact: bool,
     cx: &App,
 ) -> gpui::AnyElement {
     if editor.instruction_history_open {
-        return render_instruction_history(view, host, window_drag, cx);
+        return render_instruction_history(view, host, window_drag, compact, cx);
     }
     let inline = host == ResourceEditorHost::InlinePage;
     let mutation_busy = editor.authoring.is_saving();
@@ -238,29 +241,34 @@ fn render_instruction_editor(
                 return this.map(|this| match editor.surface {
                     EditorSurface::Markdown => this.child(textarea.flex_1()),
                     EditorSurface::Preview => {
-                        this.child(render_instruction_reading(editor, false, cx))
+                        this.child(render_instruction_reading(editor, false, compact, cx))
                     }
                 });
             }
-            // Reading, the summary band scrolls with the text; editing, it stays above the
-            // field, which scrolls itself.
+            // Reading, the summary scrolls with the text; editing, it stays above the field,
+            // which scrolls itself. The field pads its own text, so its column is wider by
+            // that much and the text keeps the page's left edge.
             let this = this.child(render_instruction_header(
                 view,
                 editor,
                 context,
                 window_drag,
+                compact,
                 cx,
             ));
             match editor.surface {
                 EditorSurface::Markdown => this
-                    .child(render_instruction_summary(view, editor, context, cx))
+                    .child(render_instruction_summary(
+                        view, editor, context, compact, cx,
+                    ))
                     .child(
-                        reader_column(false)
+                        reader_column(compact)
+                            .px(px(PAGE_GUTTER) - gpui_component::Size::Medium.input_px())
                             .flex_1()
                             .min_h_0()
-                            .pt_4()
+                            .pt_2()
                             .pb_4()
-                            .child(textarea),
+                            .child(textarea.appearance(false)),
                     ),
                 EditorSurface::Preview => this.child(
                     v_flex()
@@ -269,8 +277,10 @@ fn render_instruction_editor(
                         .min_h_0()
                         .w_full()
                         .overflow_y_scroll()
-                        .child(render_instruction_summary(view, editor, context, cx))
-                        .child(render_instruction_reading(editor, true, cx)),
+                        .child(render_instruction_summary(
+                            view, editor, context, compact, cx,
+                        ))
+                        .child(render_instruction_reading(editor, true, compact, cx)),
                 ),
             }
         })
@@ -382,42 +392,43 @@ fn render_instruction_header(
     editor: &state::ResourceEditorState,
     context: &state::InstructionEditorContext,
     window_drag: Option<&WindowDrag>,
+    compact: bool,
     cx: &App,
 ) -> gpui::AnyElement {
     let changed =
         matches!(editor.intent(), Some(ResourceAuthoringIntent::Create)) || editor.is_dirty(cx);
     let unsaved = editor.is_saving() || changed;
-    let header = panel_header(
-        "instruction-toolbar",
-        kind_tile("instruction-kind", ResourceKind::Instruction, false, cx).into_any_element(),
-        panel_title("instruction-title", instruction_title(context)).into_any_element(),
-        cx,
-    )
-    .child(
-        h_flex()
-            .flex_none()
-            .items_center()
-            .gap_3()
-            .when(unsaved, |this| {
-                this.child(
-                    div()
-                        .id("instruction-unsaved")
-                        .test_support()
-                        .role(Role::Status)
-                        .aria_label(UNSAVED_CHANGES)
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(UNSAVED_CHANGES),
-                )
-            })
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .children(instruction_edit_actions(view, editor, changed, cx))
-                    .children(instruction_more_actions(context, cx)),
-            ),
-    );
+    let header = canvas_header("instruction-toolbar")
+        .when(compact, gpui::Styled::max_w_full)
+        .child(canvas_title(
+            "instruction-title",
+            instruction_title(context),
+        ))
+        .child(
+            h_flex()
+                .flex_none()
+                .items_center()
+                .gap_3()
+                .when(unsaved, |this| {
+                    this.child(
+                        div()
+                            .id("instruction-unsaved")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(UNSAVED_CHANGES)
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(UNSAVED_CHANGES),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .children(instruction_edit_actions(view, editor, changed, cx))
+                        .children(instruction_more_actions(context, cx)),
+                ),
+        );
     match window_drag {
         Some(drag) => drag.apply(header).into_any_element(),
         None => header.into_any_element(),
@@ -448,90 +459,107 @@ fn instruction_more_actions(
     )
 }
 
+/// The file's one bar of facts (who reads it, where it is, its size, its versions), a warning
+/// when it is long, and the hairline the text starts below.
 fn render_instruction_summary(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
     context: &state::InstructionEditorContext,
+    compact: bool,
     cx: &App,
 ) -> gpui::AnyElement {
-    let labels = px(FACT_LABEL_WIDTH);
     let state::InstructionLength { lines, tokens } = editor.instruction_length;
-    let over = lines > INSTRUCTION_LINES_GUIDANCE;
     let length = instruction_length_label(lines, tokens);
+    let used_by = context.used_by();
+    let readers = SharedString::from(some_harnesses(
+        &used_by
+            .iter()
+            .map(|harness| runtime::harness_catalog::display_name(*harness))
+            .collect::<Vec<_>>(),
+    ));
     let path = context.path.as_deref().map(|path| {
         SharedString::from(resource_presenters::home_shortened(
             path,
             resource_presenters::display_home(cx).as_deref(),
         ))
     });
-    frontmatter_band(&instruction_title(context), cx)
+    reader_column(compact)
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_3()
         .child(
-            reader_column(false).child(
-                v_flex()
-                    .id("instruction-facts")
-                    .test_support()
-                    .role(Role::Group)
-                    .aria_label("Instruction file")
-                    .w_full()
-                    .gap_1p5()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(fact_row(
-                        "instruction-harnesses-fact-value",
-                        "Harnesses",
-                        labels,
-                        HarnessAvatarStack::new("instruction-harnesses-stack", context.used_by()),
-                    ))
-                    .when_some(path, |this, path| {
-                        this.child(fact_row(
-                            "instruction-path-fact-value",
-                            "Path",
-                            labels,
+            h_flex()
+                .id("instruction-facts")
+                .test_support()
+                .role(Role::Group)
+                .aria_label("Instruction file")
+                .flex_wrap()
+                .items_center()
+                .gap_x_4()
+                .min_h(px(CHIP_HEIGHT))
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap_1p5()
+                        .child(
+                            HarnessAvatarStack::new("instruction-harnesses-stack", used_by)
+                                .small()
+                                .cutout(cx.theme().colors.list),
+                        )
+                        .child(
                             div()
-                                .id("instruction-path")
-                                .test_support()
-                                .role(Role::Label)
-                                .aria_label(path.clone())
                                 .min_w_0()
                                 .truncate()
-                                .font_family(cx.theme().mono_font_family.clone())
                                 .text_color(cx.theme().foreground)
-                                .child(path),
-                        ))
-                    })
-                    .children(instruction_versions_fact(view, editor, labels, cx))
-                    .child(fact_row(
-                        "instruction-length-fact-value",
-                        "Size",
-                        labels,
-                        h_flex()
-                            .id("instruction-length")
+                                .child(readers),
+                        ),
+                )
+                .when_some(path, |this, path| {
+                    this.child(
+                        div()
+                            .id("instruction-path")
                             .test_support()
                             .role(Role::Label)
-                            .aria_label(length.clone())
+                            .aria_label(path.clone())
                             .min_w_0()
-                            .gap_1p5()
-                            .items_center()
-                            .text_color(if over {
-                                cx.theme().warning
-                            } else {
-                                cx.theme().foreground
-                            })
-                            .when(over, |this| {
-                                this.child(Icon::new(IconName::TriangleAlert).xsmall())
-                            })
-                            .child(div().truncate().child(length)),
-                    )),
-            ),
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(path),
+                    )
+                })
+                .child(
+                    div()
+                        .id("instruction-length")
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(length.clone())
+                        .child(length),
+                )
+                .children(instruction_versions_fact(view, editor, cx)),
         )
+        .when(lines > INSTRUCTION_LINES_GUIDANCE, |this| {
+            this.child(
+                warning_strip(h_flex(), cx)
+                    .id("instruction-long")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(LONG_INSTRUCTIONS)
+                    .text_xs()
+                    .child(warning_words(LONG_INSTRUCTIONS, cx)),
+            )
+        })
+        .child(canvas_divider(cx).mt_1())
         .into_any_element()
 }
 
-/// "3 versions, changed 2m ago", which opens Version history while there is an earlier version.
+/// "3 versions, changed 2m ago", which opens Version history; nothing while there is no earlier
+/// version to use.
 fn instruction_versions_fact(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
-    labels: gpui::Pixels,
     cx: &App,
 ) -> Option<gpui::AnyElement> {
     let Some(ResourceAuthoringIntent::Update { resource_id, .. }) = editor.intent() else {
@@ -539,39 +567,30 @@ fn instruction_versions_fact(
     };
     let controller = view.read(cx);
     let route = controller.resource_route.read(cx);
-    if route
-        .selected_detail()
-        .is_none_or(|detail| detail.resource.id != *resource_id)
+    if !controller
+        .instruction_history
+        .read(cx)
+        .has_earlier_versions()
+        || route
+            .selected_detail()
+            .is_none_or(|detail| detail.resource.id != *resource_id)
     {
         return None;
     }
     let versions = route.versions_fact(cx)?;
-    let value = if controller
-        .instruction_history
-        .read(cx)
-        .has_earlier_versions()
-    {
-        let view = view.clone();
-        quiet_open_button("instruction-version-history", versions, cx)
+    let view = view.clone();
+    Some(
+        quiet_chip_button("instruction-version-history", cx)
+            .label(versions)
+            .child(Icon::new(IconName::ChevronRight).xsmall())
             .tooltip(INSTRUCTION_HISTORY_LABEL)
-            .xsmall()
-            .ml(px(-FACT_BUTTON_PADDING))
-            .min_w_0()
+            // Its words, not its box, sit a gap after the fact before it.
+            .ml(px(-desktop_ui::primitives::button::CHIP_PADDING))
             .on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| this.open_instruction_history(window, cx));
             })
-            .into_any_element()
-    } else {
-        div()
-            .id("instruction-versions")
-            .test_support()
-            .role(Role::Label)
-            .aria_label(versions.clone())
-            .text_color(cx.theme().foreground)
-            .child(versions)
-            .into_any_element()
-    };
-    Some(fact_row("instruction-versions-fact-value", "Versions", labels, value).into_any_element())
+            .into_any_element(),
+    )
 }
 
 /// `changed`: a new file, or text that differs from the saved.
@@ -621,6 +640,7 @@ fn instruction_edit_actions(
 fn render_instruction_reading(
     editor: &state::ResourceEditorState,
     inline: bool,
+    compact: bool,
     cx: &App,
 ) -> gpui::AnyElement {
     let content = editor.preview_source.clone();
@@ -640,7 +660,7 @@ fn render_instruction_reading(
         .map(|this| {
             if inline {
                 this.flex_shrink_0()
-                    .child(reader_column(false).pt_5().pb_8().child(markdown))
+                    .child(reader_column(compact).pt_5().pb_8().child(markdown))
             } else {
                 this.flex_1().min_h_0().overflow_y_scroll().child(
                     div()
@@ -654,59 +674,63 @@ fn render_instruction_reading(
         .into_any_element()
 }
 
-/// "111 lines, ~1,400 idle tokens": every session loads the whole file, so its size is its cost.
-pub(crate) fn instruction_length_label(lines: u64, tokens: u64) -> String {
-    let tokens = crate::routes::usage::usage_presenters::token_count(tokens);
-    let base = format!(
-        "{} {}, ~{tokens} idle tokens",
+/// "111 lines, ~1,400 tokens": every session loads the whole file, so its size is its cost.
+fn instruction_length_label(lines: u64, tokens: u64) -> String {
+    format!(
+        "{} {}, ~{}",
         crate::presenters::grouped_count(lines),
         if lines == 1 { "line" } else { "lines" },
-    );
-    if lines > INSTRUCTION_LINES_GUIDANCE {
-        format!("{base} — long instructions load on every session")
-    } else {
-        base
-    }
+        crate::routes::usage::usage_presenters::tokens_label(tokens),
+    )
 }
+
+/// Said once a file is longer than the guidance.
+const LONG_INSTRUCTIONS: &str = "Every session loads all of this file. Shorter costs less.";
 
 fn render_instruction_history(
     view: &Entity<ResourceEditorController>,
     host: ResourceEditorHost,
     window_drag: Option<&WindowDrag>,
+    compact: bool,
     cx: &App,
 ) -> gpui::AnyElement {
     let inline = host == ResourceEditorHost::InlinePage;
     let back_view = view.clone();
     let cancel_view = view.clone();
     let history = view.read(cx).instruction_history.clone();
-    let header = h_flex()
-        .id("instruction-history-header")
-        .w_full()
-        .flex_none()
-        .gap_2()
-        .items_center()
-        .when(inline, |this| {
-            this.h(px(WINDOW_TOOLBAR_HEIGHT))
-                .px(px(PAGE_GUTTER))
-                .border_b_1()
-                .border_color(cx.theme().border)
-        })
-        .child(
-            icon_button(
-                "instruction-history-back",
-                "Back to the instructions",
-                IconName::ChevronLeft,
-                cx,
+    let back = icon_button(
+        "instruction-history-back",
+        "Back to the instructions",
+        IconName::ArrowLeft,
+        cx,
+    )
+    .on_click(move |_, window, cx| {
+        back_view.update(cx, |this, cx| this.close_instruction_history(window, cx));
+    });
+    // The page's title row; in the sheet, which has a title of its own, a plain heading.
+    let header = if inline {
+        canvas_header("instruction-history-header")
+            .when(compact, gpui::Styled::max_w_full)
+            .justify_start()
+            .gap_1()
+            .child(back.ml(px(-CONTROL_GLYPH_INSET)))
+            .child(canvas_title(
+                "instruction-history-heading",
+                INSTRUCTION_HISTORY_LABEL,
+            ))
+    } else {
+        h_flex()
+            .id("instruction-history-header")
+            .w_full()
+            .flex_none()
+            .gap_2()
+            .child(back)
+            .child(
+                heading("instruction-history-heading", INSTRUCTION_HISTORY_LABEL, 2)
+                    .text_base()
+                    .font_semibold(),
             )
-            .on_click(move |_, window, cx| {
-                back_view.update(cx, |this, cx| this.close_instruction_history(window, cx));
-            }),
-        )
-        .child(
-            heading("instruction-history-heading", INSTRUCTION_HISTORY_LABEL, 2)
-                .text_base()
-                .font_semibold(),
-        );
+    };
     let header = if let Some(drag) = window_drag {
         drag.apply(header)
     } else {

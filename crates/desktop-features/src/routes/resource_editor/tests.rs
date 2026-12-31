@@ -155,17 +155,10 @@ fn harness_instructions_show_their_length_as_you_type(cx: &mut gpui::TestAppCont
         crate::routes::usage::usage_presenters::tokens_label(domain::tokens::approximate_tokens(
             &vec![line; lines].join("\n"),
         ))
-        .replace(" tokens", "")
     };
-    for (lines, expected) in [
-        (3, format!("3 lines, ~{} idle tokens", tokens(3))),
-        (
-            212,
-            format!(
-                "212 lines, ~{} idle tokens — long instructions load on every session",
-                tokens(212)
-            ),
-        ),
+    for (lines, expected, long) in [
+        (3, format!("3 lines, ~{}", tokens(3)), false),
+        (212, format!("212 lines, ~{}", tokens(212)), true),
     ] {
         content.update_in(cx, |content, window, cx| {
             content.replace_all(vec![line; lines].join("\n"), window, cx);
@@ -176,6 +169,11 @@ fn harness_instructions_show_their_length_as_you_type(cx: &mut gpui::TestAppCont
             assert_eq!(
                 rendered_node(window, "instruction-length").label(),
                 Some(expected.as_str())
+            );
+            assert_eq!(
+                gpui_base::test_support::find(window, &[], &"instruction-long".into()).is_some(),
+                long,
+                "a long file says what it costs"
             );
         });
     }
@@ -515,51 +513,113 @@ fn new_resource_sheet_tab_leaves_instructions_to_cancel(cx: &mut gpui::TestAppCo
     );
 }
 
+/// Two nodes at one path share an accessibility id, and only the first reaches `VoiceOver`.
 #[gpui::test]
-fn arrowing_past_instruction_stays_among_the_four_kinds(cx: &mut gpui::TestAppContext) {
+fn each_field_error_is_its_own_accessibility_node(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::{TempLibrary, click, open_library, settle_library, topmost_sheet};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (_view, cx) = open_library(cx, &library);
+    cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::NewResource), cx));
+    settle_library(cx);
+    click("create-resource", cx);
+    settle_library(cx);
+    let sheet = topmost_sheet(cx).unwrap_or_else(|| panic!("New resource sheet open"));
+    let mut alerts = cx
+        .cx
+        .update_window(sheet, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|node| node.role() == Some(gpui::Role::Alert))
+                .map(|node| {
+                    (
+                        node.label().map(str::to_owned),
+                        format!("{:?}", node.path()),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|error| panic!("read the errors: {error}"));
+    alerts.sort();
+    let labels: Vec<_> = alerts.iter().map(|(label, _)| label.as_deref()).collect();
+    assert_eq!(
+        labels,
+        [
+            Some(super::state::DESCRIPTION_REQUIRED),
+            Some(super::state::NAME_TOO_SHORT)
+        ]
+    );
+    assert_ne!(alerts[0].1, alerts[1].1);
+}
+
+#[gpui::test]
+fn the_kind_menu_changes_the_draft_and_hands_over_to_contexts(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{TempLibrary, click, open_library, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library(cx, &library);
     cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::NewResource), cx));
     settle_library(cx);
-    let instruction = (
-        "editor-kind",
-        crate::routes::library::library_projection::kind_index(ResourceKind::Instruction),
-    );
-    click(instruction, cx);
-    settle_library(cx);
     let editor = view.update_in(
         cx,
         crate::shell::desktop_shell::KitlingDesktop::resource_editor,
     );
-    let open_without_asking_and_kind = |cx: &mut gpui::VisualTestContext| {
-        let asking = cx.has_pending_prompt();
-        editor.read_with(cx, |editor, cx| {
-            (
-                editor.intent(cx).is_some() && !asking,
-                editor.state.read(cx).kind(),
-            )
-        })
-    };
-    assert_eq!(
-        open_without_asking_and_kind(cx),
-        (true, ResourceKind::Instruction)
-    );
-    let route = |cx: &mut gpui::VisualTestContext| {
-        view.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route)
-    };
-    let before = route(cx);
     let sheet = crate::test_harness::topmost_sheet(cx)
         .unwrap_or_else(|| panic!("the New resource sheet is open"));
-    cx.cx.dispatch_keystroke(
-        sheet,
-        gpui::Keystroke::parse("right").unwrap_or_else(|error| panic!("{error}")),
-    );
-    settle_library(cx);
+    let choose = |label: &str, cx: &mut gpui::VisualTestContext| {
+        click("create-resource-kind", cx);
+        settle_library(cx);
+        let items = cx
+            .cx
+            .update_window(sheet, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let mut items = gpui_base::test_support::snapshots(window)
+                    .into_iter()
+                    .filter(|node| node.role() == Some(gpui::Role::MenuItem))
+                    .collect::<Vec<_>>();
+                items.sort_by(|a, b| {
+                    f32::from(a.bounds().origin.y).total_cmp(&f32::from(b.bounds().origin.y))
+                });
+                items
+                    .iter()
+                    .filter_map(|node| node.label().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|error| panic!("read the kind menu: {error}"));
+        assert_eq!(
+            items,
+            [
+                "Skill",
+                "Agent",
+                "Command",
+                "Instruction",
+                "Prompt",
+                "Context"
+            ]
+        );
+        let position = items
+            .iter()
+            .position(|item| item == label)
+            .unwrap_or_else(|| panic!("{label} is listed"));
+        for key in std::iter::repeat_n("down", position + 1).chain(["enter"]) {
+            cx.cx.dispatch_keystroke(
+                sheet,
+                gpui::Keystroke::parse(key).unwrap_or_else(|error| panic!("{error}")),
+            );
+        }
+        settle_library(cx);
+    };
+
+    choose("Instruction", cx);
+    editor.read_with(cx, |editor, cx| {
+        assert!(editor.intent(cx).is_some(), "the sheet stays open");
+        assert_eq!(editor.state.read(cx).kind(), ResourceKind::Instruction);
+    });
+
+    choose("Context", cx);
+    assert!(!cx.has_pending_prompt(), "choosing a kind types nothing");
+    assert!(editor.read_with(cx, |editor, cx| editor.intent(cx).is_none()));
     assert_eq!(
-        open_without_asking_and_kind(cx),
-        (true, ResourceKind::Skill),
-        "Right wraps to the first kind; the sheet stays open"
+        view.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
+        desktop_app::navigation::Route::Contexts
     );
-    assert_eq!(route(cx), before);
 }

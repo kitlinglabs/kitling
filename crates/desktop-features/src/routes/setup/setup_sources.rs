@@ -94,8 +94,7 @@ pub(crate) enum RowAction {
 impl RowAction {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Add => "Add",
-            Self::AddAgain => "Add…",
+            Self::Add | Self::AddAgain => "Add",
             Self::TryAgain => "Try again",
             Self::UndoReplace => UNDO_REPLACE,
         }
@@ -340,10 +339,10 @@ pub(crate) fn row_status(row: &SourceRow) -> (String, Tone) {
             (line, Tone::Neutral)
         }
         SourceState::Installing(Adding::Items(count)) => {
-            (format!("Adding {}…", items_label(*count)), Tone::Neutral)
+            (format!("Adding {}", items_label(*count)), Tone::Neutral)
         }
         SourceState::Installing(Adding::Plugins(count)) => (
-            format!("Adding {}…", plugins_label(*count, "")),
+            format!("Adding {}", plugins_label(*count, "")),
             Tone::Neutral,
         ),
         SourceState::Added {
@@ -484,10 +483,10 @@ mod tests {
     #[test]
     fn an_install_shows_its_result_on_the_row() {
         let adding = row(SourceState::Installing(Adding::Plugins(1)));
-        assert_eq!(row_status(&adding).0, "Adding 1 plugin…");
+        assert_eq!(row_status(&adding).0, "Adding 1 plugin");
         assert_eq!(
             row_status(&row(SourceState::Installing(Adding::Items(14)))).0,
-            "Adding 14 items…"
+            "Adding 14 items"
         );
         let state = state_after(
             vec![InstallEnd::Installed {
@@ -527,7 +526,7 @@ mod tests {
         };
         let running = undo(UndoReplace::Undoing);
         assert!(is_busy(&running.state));
-        assert_eq!(row_status(&running).0, "Putting your study back…");
+        assert_eq!(row_status(&running).0, "Putting your study back");
         assert_eq!(row_action(&running.state), None);
         let back = undo(UndoReplace::Done);
         assert_eq!(
@@ -559,7 +558,7 @@ mod tests {
         );
         assert_eq!(row_action(&closed.state), Some(RowAction::AddAgain));
         assert!(removable(&closed.state));
-        assert_eq!(RowAction::AddAgain.label(), "Add…");
+        assert_eq!(RowAction::AddAgain.label(), "Add");
         let kept = row(state_after(vec![InstallEnd::KeptYours], before.clone()));
         assert_eq!(row_status(&kept).0, "Not added: you kept your own");
         let failed = row(state_after(

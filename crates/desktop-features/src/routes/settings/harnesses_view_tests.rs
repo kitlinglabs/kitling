@@ -130,6 +130,9 @@ fn harness_rows_follow_each_detection_pass(cx: &mut TestAppContext) {
         );
         let note = rendered_node(window, "harness-install-note");
         assert_eq!(note.label(), Some(NONE_FOUND_NOTE));
+    });
+    crate::test_harness::click("harness-others-disclosure", cx);
+    cx.update(|window, _| {
         let link = rendered_node(window, "settings-install-codex");
         assert_eq!(
             link.label(),
@@ -456,13 +459,10 @@ fn every_installed_harness_has_a_switch_and_the_rest_are_not_installed(cx: &mut 
             rendered_node(window, "harness-others-disclosure").label(),
             Some("Other supported harnesses (10)")
         );
-        assert_eq!(
-            rendered_node(window, "harness-install-note").label(),
-            Some(copy::ON_THIS_MAC_DETAIL)
-        );
+        assert!(!present(window, "harness-install-note"));
         assert_eq!(
             rendered_node(window, "harness-add").label(),
-            Some(crate::routes::settings::harness_presenters::ADD_HARNESS)
+            Some(copy::ADD_CUSTOM_HARNESS)
         );
     });
     let disclosure = cx.update(|window, _| {

@@ -1182,12 +1182,14 @@ index 3feab37..fb791ca 100644
          self.props = props;
          self
      }
-@@ -274,6 +347,15 @@ impl RenderOnce for Field {
+@@ -274,6 +347,17 @@ impl RenderOnce for Field {
          } else {
              gap / 2.
          };
 +        let a11y_label = self.a11y_label();
 +        let a11y_description = self.a11y_description();
++        // Two fields may fail at once; each error needs its own accessibility node.
++        let error_id = ElementId::from((self.id.clone(), "error"));
 +        let render_description = |builder: FieldBuilder, window: &mut Window, cx: &mut App| {
 +            div()
 +                .min_w_0()
@@ -1198,7 +1200,7 @@ index 3feab37..fb791ca 100644
  
          v_flex()
              .flex_1()
-@@ -287,6 +369,13 @@ impl RenderOnce for Field {
+@@ -287,6 +371,13 @@ impl RenderOnce for Field {
                  // This warp for aligning the Label + Input
                  wrap_div(layout, cx)
                      .id(self.id)
@@ -1212,7 +1214,7 @@ index 3feab37..fb791ca 100644
                      .gap(inner_gap)
                      .when_some(self.align_items, |this, align| {
                          this.map(|this| match align {
-@@ -339,15 +428,65 @@ impl RenderOnce for Field {
+@@ -339,15 +430,65 @@ impl RenderOnce for Field {
                              wrap_label(label_width),
                          )
                      })
@@ -1236,7 +1238,7 @@ index 3feab37..fb791ca 100644
 +                                })
 +                                .child(
 +                                    h_flex()
-+                                        .id("error")
++                                        .id(error_id)
 +                                        .test_support()
 +                                        .role(Role::Alert)
 +                                        .aria_label(error.clone())

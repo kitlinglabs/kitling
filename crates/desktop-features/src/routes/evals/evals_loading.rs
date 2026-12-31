@@ -88,17 +88,13 @@ impl EvalsView {
             )
             .child(
                 v_flex()
-                    .w_full()
-                    .rounded(cx.theme().radius_lg)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().colors.list)
+                    .mx(px(-tokens::PAGE_GUTTER))
                     .when(!compact, |this| {
                         this.child(
                             h_flex()
                                 .w_full()
                                 .gap_4()
-                                .px_4()
+                                .px(px(tokens::PAGE_GUTTER))
                                 .py_2p5()
                                 .border_b_1()
                                 .border_color(cx.theme().border)

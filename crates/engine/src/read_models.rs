@@ -178,21 +178,6 @@ pub struct LibraryStatusReadModel {
 pub struct TagSummary {
     pub name: String,
     pub resource_count: usize,
-    /// Its Skills, Agents and Commands, by name: what the page's Turn off acts on. An
-    /// Instruction is never off, so it is left out.
-    pub switchable: Vec<TagMember>,
-    /// What those that are on cost at the start of every session: the sum of their listing
-    /// tokens in the harness where it is largest, with that harness. `None` when none of them
-    /// has a known listing.
-    pub idle_tokens: Option<(HarnessId, u64)>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TagMember {
-    pub resource_id: ResourceId,
-    pub name: String,
-    pub kind: ResourceKind,
-    pub off: bool,
 }
 
 /// One durable operation that started and has not finished.

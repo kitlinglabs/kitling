@@ -24,7 +24,7 @@ use gpui::{Context, Entity, SharedString, Task};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-pub(crate) const LOADING_VERSIONS: &str = "Loading versions…";
+pub(crate) const LOADING_VERSIONS: &str = "Loading versions";
 pub(crate) const VERSIONS_LOAD_FAILED: &str = "Couldn’t load versions";
 pub(crate) const SHOW_FULL_HISTORY: &str = "Show full history";
 /// Why a version can't be chosen: an agent's or command's entrypoint changed format since.

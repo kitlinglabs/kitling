@@ -1,4 +1,4 @@
-//! Use in…: the toolbar button that copies what a saved prompt or context needs in each harness
+//! Use in: the title row's button that copies what a saved prompt or context needs in each harness
 //! that is on, or connects the harness first. Prompts and Contexts both show it.
 //!
 //! The menu names what a pick does, never the command itself, so the page stays the same size
@@ -21,7 +21,7 @@ use gpui_component::{
 };
 use std::rc::Rc;
 
-pub(crate) const USE_IN: &str = "Use in…";
+pub(crate) const USE_IN: &str = "Use in";
 
 /// What is being used.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -77,8 +77,8 @@ impl HarnessUse {
             Self::Command(_) => "Copy command",
             Self::Words(_) => "Copy request",
             Self::Paste => "Copy full text",
-            Self::Connect(_) => "Connect…",
-            Self::SetUp => "Set up…",
+            Self::Connect(_) => "Connect",
+            Self::SetUp => "Set up",
         }
     }
 }
@@ -197,7 +197,7 @@ fn pick(
     }
 }
 
-/// The toolbar button for `subject`; the page showing it observes `state`. With one harness on
+/// The title row's button for `subject`; the page showing it observes `state`. With one harness on
 /// it acts at once. `None` when no harness is on, or the only one takes just the full text,
 /// which the page's own Copy gives.
 pub(crate) fn use_in_button(
@@ -222,12 +222,7 @@ pub(crate) fn use_in_button(
         return Some(button.label(USE_IN).disabled(true).into_any_element());
     };
     if connecting {
-        return Some(
-            button
-                .label("Connecting…")
-                .disabled(true)
-                .into_any_element(),
-        );
+        return Some(button.label("Connecting").disabled(true).into_any_element());
     }
     let uses = uses(&on, facts, subject);
     if let [(harness, how)] = uses.as_slice() {
@@ -299,8 +294,7 @@ fn use_item(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use desktop_app::agent_setup::{AgentSetup, CliInstall, CliInstallError, McpConnectError};
-    use std::path::PathBuf;
+    use desktop_app::agent_setup::CliInstall;
 
     fn subject() -> UseSubject {
         UseSubject {
@@ -375,66 +369,19 @@ mod tests {
         assert_eq!(how(installed(), McpConnection::Unknown), HarnessUse::SetUp);
     }
 
-    /// Codex and `OpenCode` start connected; Connect registers Kitling in the rest.
-    struct Connections(std::sync::Mutex<Vec<HarnessId>>);
-
-    impl Connections {
-        fn connected(&self) -> std::sync::MutexGuard<'_, Vec<HarnessId>> {
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        }
-    }
-
-    impl AgentSetup for Connections {
-        fn cli_install(&self) -> CliInstall {
-            installed()
-        }
-        fn install_cli(&self) -> Result<PathBuf, CliInstallError> {
-            Err(CliInstallError::Sandboxed)
-        }
-        fn settings_path(&self, _: McpClient) -> Option<PathBuf> {
-            None
-        }
-        fn connection(&self, client: McpClient) -> McpConnection {
-            if self.connected().contains(&client.harness()) {
-                McpConnection::Connected
-            } else {
-                McpConnection::NotConnected
-            }
-        }
-        fn settings_file_to_open(&self, _: McpClient) -> std::io::Result<Option<PathBuf>> {
-            Ok(None)
-        }
-        fn connect(&self, client: McpClient) -> Result<(), McpConnectError> {
-            self.connected().push(client.harness());
-            Ok(())
-        }
-        fn install_command_line_tools(&self) {}
-        fn uninstall_plugin(&self, _: HarnessId, _: &str) -> Result<(), String> {
-            Ok(())
-        }
-        fn switch_plugin_skill(&self, _: HarnessId, _: &str, _: bool) -> Result<(), String> {
-            Ok(())
-        }
-    }
-
     #[gpui::test]
     fn picking_a_harness_copies_what_it_needs_and_connecting_it_gives_its_command(
         cx: &mut gpui::TestAppContext,
     ) {
         use crate::test_harness::{
-            TempLibrary, install_harness_stub, open_library_at_home, settle_library,
+            Connections, TempLibrary, install_harness_stub, open_library_at_home, settle_library,
         };
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
         library
             .create_prompt("Standup", "Write my standup")
             .unwrap_or_else(|error| panic!("prompt: {error}"));
         let host = desktop_app::host::Host {
-            agent_setup: std::sync::Arc::new(Connections(std::sync::Mutex::new(vec![
-                HarnessId::Codex,
-                HarnessId::OpenCode,
-            ]))),
+            agent_setup: Connections::with([HarnessId::Codex, HarnessId::OpenCode]),
             ..desktop_app::host::Host::inert()
         };
         let home = tempfile::tempdir().unwrap_or_else(|error| panic!("home: {error}"));

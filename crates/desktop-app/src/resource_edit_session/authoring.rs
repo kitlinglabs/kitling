@@ -405,18 +405,18 @@ impl ResourceAuthoringSession {
             .is_some_and(|active| active.save.is_dirty())
     }
 
+    /// The kind doesn't count: only a new Resource's can change, and choosing one types nothing.
     #[must_use]
     pub fn would_be_dirty_inputs<T: PartialEq<str> + ?Sized>(
         &self,
-        kind: ResourceKind,
         name: &T,
         description: &T,
         tags: &str,
         content: &T,
     ) -> bool {
         self.active.as_ref().is_some_and(|active| {
-            let (base_kind, base_snapshot) = active.save.base();
-            kind != *base_kind || !base_snapshot.matches_inputs(name, description, tags, content)
+            let (_, base_snapshot) = active.save.base();
+            !base_snapshot.matches_inputs(name, description, tags, content)
         })
     }
 

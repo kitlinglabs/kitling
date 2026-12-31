@@ -46,11 +46,10 @@ pub(crate) const fn create_name_placeholder(kind: ResourceKind) -> &'static str 
 }
 const EDIT_INSTRUCTIONS_PLACEHOLDER: &str = "Write the instructions in Markdown";
 
-pub(crate) const NAME_TOO_SHORT: &str = "Enter a name of at least two characters, on one line.";
+pub(crate) const NAME_TOO_SHORT: &str = "Enter a name of at least two characters.";
 pub(crate) const NAME_WITHOUT_ASCII_LETTER_OR_DIGIT: &str =
     "Use at least one letter (a–z) or number so AI harnesses can call it.";
-pub(crate) const DESCRIPTION_REQUIRED: &str =
-    "Describe when to use it. AI harnesses read this to decide when to load it on their own.";
+pub(crate) const DESCRIPTION_REQUIRED: &str = "Add a short description.";
 
 pub(crate) fn invocation_line(kind: ResourceKind, name: &str) -> Option<String> {
     if kind == ResourceKind::Instruction || !ResourceSlug::follows_name(name) {
@@ -532,7 +531,6 @@ impl ResourceEditorState {
 
     pub(crate) fn is_dirty(&self, cx: &App) -> bool {
         self.authoring.would_be_dirty_inputs(
-            self.kind(),
             self.name.read(cx).text(),
             self.description.read(cx).text(),
             &self.tags.read(cx).value(),

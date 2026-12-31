@@ -1,13 +1,14 @@
 //! Links a person put in a harness's folder where a Target takes a Resource. Kitling never
-//! writes through a link: one to a copy Kitling keeps in sync for another Target already gives
-//! the harness the Resource; a broken one or one to a folder elsewhere is named with its path,
-//! and the person may remove it (Remove link, Replace link with Kitling's copy).
+//! writes through a link: one to a copy Kitling keeps in sync for another Target, delivered or
+//! found there, already gives the harness the Resource; a broken one or one to a folder
+//! elsewhere is named with its path, and the person may remove it (Remove link, Replace link
+//! with Kitling's copy).
 
 use std::path::{Path, PathBuf};
 
 use domain::identifiers::ResourceId;
 use domain::installation::{HarnessTarget, InstallationReceipt};
-use domain::resource::Resource;
+use domain::resource::{Resource, SourceStatus};
 use engine::mutations::MutationOutcome;
 use engine::read_models::TakenCopyReason;
 
@@ -16,7 +17,8 @@ use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 /// What a link at a Target's path for a Resource leads to.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum TargetLink {
-    /// A copy Kitling keeps for another Target of the Resource: the harness has it.
+    /// A copy Kitling keeps for another Target of the Resource, or found in a harness's folder
+    /// and keeps up to date there: the harness has it.
     KitlingsCopy,
     /// Not a copy Kitling keeps: the line names why, the link is the copy's path.
     Elsewhere {
@@ -103,13 +105,25 @@ impl SqliteLibraryBackend {
                 link,
             });
         };
-        let kitlings = receipts.iter().any(|receipt| {
+        let delivered = receipts.iter().any(|receipt| {
             receipt.resource_id == resource.id
                 && receipt.target_id != target.id
                 && receipt.linked_alias.is_none()
                 && std::fs::canonicalize(&receipt.artifact_root).is_ok_and(|copy| copy == real)
         });
-        if kitlings {
+        // Only where the found copy itself is: one known through a link alone is in a folder
+        // Kitling doesn't write to, so an edit would never reach it.
+        let found = || {
+            resource.sources.iter().any(|source| {
+                source.scope == target.scope
+                    && source.project_id == target.project_id
+                    && source.status == SourceStatus::InSync
+                    && std::fs::symlink_metadata(&source.logical_path)
+                        .is_ok_and(|metadata| !metadata.file_type().is_symlink())
+                    && std::fs::canonicalize(&source.logical_path).is_ok_and(|copy| copy == real)
+            })
+        };
+        if delivered || found() {
             return Some(TargetLink::KitlingsCopy);
         }
         Some(TargetLink::Elsewhere {

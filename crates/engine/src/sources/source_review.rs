@@ -299,6 +299,7 @@ fn answer_rows(plan: &UpstreamUpdatePlan) -> UpdateAnswers {
     let resolutions = plan
         .members
         .iter()
+        .filter(|member| !member.deleted_upstream())
         .map(|member| {
             let answers = if member.copy == MemberCopy::Resumed {
                 leaves_waiting |= waits_for_approval(member);

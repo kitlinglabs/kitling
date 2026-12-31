@@ -5,7 +5,7 @@ use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use engine::commands::OperationKind;
 use gpui_verify::query::{Query, RoleName};
-use gpui_verify::scenario::{Expectation, InvalidScenarioId};
+use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let mut overview = Scenario::new(ScenarioRoute::Usage, "overview", Seed::ClaudeCodeChosen)?
@@ -27,8 +27,17 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Absent(Query::id("usage-loading")))
         .expect(Expectation::Absent(Query::id("usage-notice")));
 
+    // A row's checkbox shows on hover; once one is ticked every row shows its own, with the
+    // selection's actions under the page.
+    let selecting = Scenario::new(ScenarioRoute::Usage, "selecting", Seed::ClaudeCodeChosen)?
+        .act(Act::Click(
+            Query::role(RoleName::Checkbox).named("Select Security Auditor"),
+        ))
+        .expect(Expectation::Present(Query::id("usage-selection-bar")));
+
     Ok(vec![
         overview,
+        selecting,
         load_failed,
         empty_state(
             Seed::fixture(),

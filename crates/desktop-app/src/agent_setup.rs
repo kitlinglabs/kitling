@@ -55,11 +55,6 @@ impl McpClient {
     }
 
     #[must_use]
-    pub fn first() -> Option<Self> {
-        Self::all().into_iter().next()
-    }
-
-    #[must_use]
     pub fn for_harness(harness: HarnessId) -> Option<Self> {
         runtime::harness_catalog::mcp_clients()
             .contains(&harness)

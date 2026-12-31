@@ -22,8 +22,11 @@ use desktop_ui::primitives::button::{
 };
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
+use desktop_ui::primitives::status::muted_line;
 use desktop_ui::primitives::windowed_rows::windowed_rows;
-use desktop_ui::tokens::{PAGE_GUTTER, SIDEBAR_MEASUREMENTS, WINDOW_TOOLBAR_HEIGHT};
+use desktop_ui::tokens::{
+    LIBRARY_COMPACT_WIDTH, PAGE_GUTTER, SIDEBAR_MEASUREMENTS, WINDOW_TOOLBAR_HEIGHT,
+};
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
 use gpui::{
@@ -45,6 +48,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 const LOAD_ROW_HEIGHT: f32 = 40.;
+/// A row and its checkbox, which shows in the gutter while the row is hovered.
+const CHECK_GROUP: &str = "usage-check";
+const CHECK_SIZE: f32 = 16.;
 /// Wide enough for "Tokens at start" on one line.
 const LOAD_COST_WIDTH: f32 = 124.;
 /// The actions beside a row: its one icon action and its menu, or its menu alone.
@@ -188,6 +194,7 @@ impl UsageView {
         &self,
         period_control: PeriodControl,
         reading: Option<&str>,
+        notice: Option<UsageNotice>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let view = cx.weak_entity();
@@ -204,7 +211,7 @@ impl UsageView {
                 || {
                     heading("usage-title", copy::PAGE_TITLE, 1)
                         .flex_shrink_0()
-                        .text_sm()
+                        .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .into_any_element()
                 },
@@ -241,6 +248,11 @@ impl UsageView {
                 },
             ))
             .child(div().flex_1())
+            .children(notice.map(|notice| {
+                muted_line("usage-notice", notice.text(), cx)
+                    .text_xs()
+                    .role(Role::Note)
+            }))
             // Session history is read once; the tabs that need it appear when it's done.
             .children(reading.map(|status| {
                 RefreshStatus::updating("usage-reading", SharedString::from(status.to_owned()))
@@ -326,19 +338,14 @@ impl UsageView {
     fn startup(
         headline: &Headline,
         context: &ContextSummary,
-        summary: Option<&Summary>,
+        set_aside: Option<&str>,
         track_width: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
         let (any_change, any_warning, track_width) = Self::bar_columns(context, track_width);
         let title = SharedString::from(headline.title.clone());
-        let legend = Self::legend(
-            "usage-context-legend",
-            &context.legend,
-            summary.and_then(|summary| summary.set_aside.as_deref()),
-            cx,
-        );
+        let legend = Self::legend("usage-context-legend", &context.legend, set_aside, cx);
         let bars = v_flex()
             .id("usage-context-bars")
             .test_support()
@@ -471,43 +478,38 @@ impl UsageView {
                     .child(swatch(*part, cx).size(px(8.)).rounded_xs())
                     .child(div().text_color(theme.muted_foreground).child(part.label()))
             }))
-            .children(set_aside.map(|text| {
-                h_flex().flex_1().justify_end().child(
-                    div()
-                        .id("usage-set-aside")
-                        .test_support()
-                        .role(Role::Note)
-                        .aria_label(SharedString::from(text.to_owned()))
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(text.to_owned()),
-                )
-            }))
+            .children(set_aside.map(|text| Self::set_aside(text, cx)))
     }
 
     fn set_aside(text: &str, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let text = SharedString::from(text.to_owned());
-        h_flex()
+        div()
             .id("usage-set-aside")
             .test_support()
             .role(Role::Note)
             .aria_label(text.clone())
-            .gap_2()
-            .items_center()
-            .px_3()
-            .py_2()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .text_color(theme.muted_foreground)
-            .child(
-                Icon::new(IconName::Check)
-                    .size_4()
-                    .flex_none()
-                    .text_color(theme.success),
-            )
-            .child(div().min_w_0().child(text))
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
+            .into_any_element()
+    }
+
+    /// A row's or a group's checkbox, in the gutter so the names keep the page's edge. It shows
+    /// on hover, and on every row while [`UsageView::show_checks`].
+    fn gutter_check(&self, checkbox: Checkbox) -> AnyElement {
+        h_flex()
+            .absolute()
+            .left_0()
+            .top_0()
+            .h_full()
+            .w(px(PAGE_GUTTER))
+            .pl(px((PAGE_GUTTER - CHECK_SIZE) / 2.))
+            .when(!self.show_checks, |check| {
+                check
+                    .opacity(0.)
+                    .group_hover(CHECK_GROUP, |style| style.opacity(1.))
+            })
+            .child(checkbox)
             .into_any_element()
     }
 
@@ -1095,32 +1097,35 @@ impl UsageView {
         let all_selected = !ids.is_empty() && ids.iter().all(|id| self.selected.contains(id));
         let select_view = cx.weak_entity();
         h_flex()
+            .group(CHECK_GROUP)
+            .relative()
+            .mx(px(-PAGE_GUTTER))
+            .px(px(PAGE_GUTTER))
             .gap_3()
             .items_center()
             .py_1()
-            .when(folds, |header| {
-                header.border_t_1().border_color(theme.border)
-            })
             .when(open, |header| {
                 header.child(
-                    Checkbox::new(SharedString::from(format!(
-                        "usage-group-select-{}",
-                        kind.slug()
-                    )))
-                    .small()
-                    .accessibility_label(copy::select_group_label(
-                        &group.title,
-                        shown,
-                        group.rows.len(),
-                    ))
-                    .checked(all_selected)
-                    .on_click(move |checked, _, cx| {
-                        let checked = *checked;
-                        let ids = ids.clone();
-                        let _ = select_view.update(cx, |view, cx| {
-                            view.select_rows(ids, checked, cx);
-                        });
-                    }),
+                    self.gutter_check(
+                        Checkbox::new(SharedString::from(format!(
+                            "usage-group-select-{}",
+                            kind.slug()
+                        )))
+                        .small()
+                        .accessibility_label(copy::select_group_label(
+                            &group.title,
+                            shown,
+                            group.rows.len(),
+                        ))
+                        .checked(all_selected)
+                        .on_click(move |checked, _, cx| {
+                            let checked = *checked;
+                            let ids = ids.clone();
+                            let _ = select_view.update(cx, |view, cx| {
+                                view.select_rows(ids, checked, cx);
+                            });
+                        }),
+                    ),
                 )
             })
             .child(if folds {
@@ -1130,7 +1135,7 @@ impl UsageView {
                     open,
                     cx,
                 )
-                .when(!open, gpui::Styled::ml_neg_2p5)
+                .ml_neg_2p5()
                 .font_weight(FontWeight::SEMIBOLD)
                 .accessibility_label(group.title.clone())
                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -1241,30 +1246,49 @@ impl UsageView {
                     ))
                     .into_any_element(),
             });
-        h_flex()
+        let checkbox = Checkbox::new(keyed_id("usage-row-select", key.clone()))
+            .small()
+            .disabled(row.plugin_only)
+            .accessibility_label(copy::select_row_label(&row.name))
+            .checked(self.selected.contains(&row.resource_id))
+            .on_click(move |checked, _, cx| {
+                let checked = *checked;
+                let _ = toggle_view.update(cx, |view, cx| {
+                    view.set_selected(&toggle_id, checked, cx);
+                });
+            });
+        let line = h_flex()
             .id(keyed_id("usage-row", key.clone()))
             .test_support()
             .role(Role::Group)
             .aria_label(SharedString::from(row.label.clone()))
-            .w_full()
             .min_h(px(LOAD_ROW_HEIGHT))
             .gap_3()
             .items_center()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                Checkbox::new(keyed_id("usage-row-select", key.clone()))
-                    .small()
-                    .disabled(row.plugin_only)
-                    .accessibility_label(copy::select_row_label(&row.name))
-                    .checked(self.selected.contains(&row.resource_id))
-                    .on_click(move |checked, _, cx| {
-                        let checked = *checked;
-                        let _ = toggle_view.update(cx, |view, cx| {
-                            view.set_selected(&toggle_id, checked, cx);
-                        });
-                    }),
-            )
+            .map(|line| {
+                // A review is for selecting: its checkboxes are a column of their own.
+                if in_review {
+                    line.w_full()
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(checkbox)
+                } else {
+                    line.group(CHECK_GROUP)
+                        .relative()
+                        .mx(px(-PAGE_GUTTER))
+                        .px(px(PAGE_GUTTER))
+                        .child(self.gutter_check(checkbox))
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px(PAGE_GUTTER))
+                                .right(px(PAGE_GUTTER))
+                                .h_px()
+                                .bg(theme.border),
+                        )
+                }
+            })
             .child({
                 let still_loading = in_review && self.review == Some(Review::StillLoading);
                 let review_name_share = if still_loading {
@@ -1350,8 +1374,9 @@ impl UsageView {
             .child(
                 number_cell(row.cost.clone(), LOAD_COST_WIDTH).when(in_review, gpui::Styled::mr_3),
             )
-            .child(actions)
-            .into_any_element()
+            .child(actions);
+        // A column stretches the line past its own edges, out to the page's.
+        v_flex().w_full().child(line).into_any_element()
     }
 
     fn content(
@@ -1366,24 +1391,20 @@ impl UsageView {
             content.push(self.review(page, summary, review, cx));
             return content;
         }
+        let set_aside = page
+            .summary
+            .as_ref()
+            .map_or(&page.set_aside, |summary| &summary.set_aside)
+            .as_deref();
         if let (Some(headline), Some(context)) = (&page.headline, &page.context) {
-            content.push(Self::startup(
-                headline,
-                context,
-                page.summary.as_ref(),
-                track_width,
-                cx,
-            ));
+            content.push(Self::startup(headline, context, set_aside, track_width, cx));
+        } else if let Some(set_aside) = set_aside {
+            content.push(Self::set_aside(set_aside, cx));
         }
         if let Some(summary) = &page.summary {
             content.push(self.summary(page, summary, cx));
-        } else {
-            if let Some(set_aside) = &page.set_aside {
-                content.push(Self::set_aside(set_aside, cx));
-            }
-            if let Some(loads) = &page.loads {
-                content.push(self.loads(page, loads, cx));
-            }
+        } else if let Some(loads) = &page.loads {
+            content.push(self.loads(page, loads, cx));
         }
         content.extend(
             page.context
@@ -1974,6 +1995,7 @@ impl Render for UsageView {
         } else {
             WindowWidth::Regular
         };
+        self.show_checks = !self.selected.is_empty() || window.last_input_was_keyboard();
         // Until Setup delivers to a harness, or while the Library is empty, the page says what
         // it needs in place of its body, whatever usage was read before.
         if let Some(empty) = self.empty_state(cx) {
@@ -1985,7 +2007,7 @@ impl Render for UsageView {
                 .size_full()
                 .text_sm()
                 .bg(cx.theme().background)
-                .child(self.toolbar(PeriodControl::Hidden, None, cx))
+                .child(self.toolbar(PeriodControl::Hidden, None, None, cx))
                 .child(crate::features::harness_page_empty::harness_page_empty(
                     "usage-empty-state",
                     empty,
@@ -2000,11 +2022,15 @@ impl Render for UsageView {
         }
         let page = self.page(cx);
         // How wide a bar of the largest harness draws, at least: the window less the sidebar
-        // (as if shown), the gutters, and the row's name and total. It decides which stretches
-        // are wide enough to print their count.
-        let track_width = f32::from(window.viewport_size().width)
-            - f32::from(SIDEBAR_MEASUREMENTS.width(false))
-            - CHART_ROW_BESIDE_BAR;
+        // (as if shown, where it sits beside the page), the gutters, and the row's name and
+        // total. It decides which stretches are wide enough to print their count.
+        let window_width = window.viewport_size().width;
+        let sidebar = if window_width < px(LIBRARY_COMPACT_WIDTH) {
+            px(0.)
+        } else {
+            SIDEBAR_MEASUREMENTS.width(false)
+        };
+        let track_width = f32::from(window_width - sidebar) - CHART_ROW_BESIDE_BAR;
         let body: Vec<AnyElement> = if let Some(page) = &page {
             self.content(page, track_width, cx)
         } else if let Some(error) = self.read.error().cloned() {
@@ -2021,6 +2047,15 @@ impl Render for UsageView {
             .as_deref()
             .and_then(|page| page.loads.as_ref())
             .and_then(|loads| loads.status.as_deref());
+        // One with something to do is a line of its own; one that only informs is said quietly
+        // in the toolbar.
+        let (notice_line, quiet_notice) = page.as_deref().and_then(|page| page.notice).map_or(
+            (None, None),
+            |notice| match notice.action() {
+                Some(_) => (Some(notice), None),
+                None => (None, Some(notice)),
+            },
+        );
         v_flex()
             .id("usage-route")
             .test_support()
@@ -2029,12 +2064,8 @@ impl Render for UsageView {
             .size_full()
             .text_sm()
             .bg(cx.theme().background)
-            .child(self.toolbar(period_control, reading, cx))
-            .children(
-                page.as_deref()
-                    .and_then(|page| page.notice.as_ref())
-                    .map(|notice| Self::notice_line(*notice, cx)),
-            )
+            .child(self.toolbar(period_control, reading, quiet_notice, cx))
+            .children(notice_line.map(|notice| Self::notice_line(notice, cx)))
             .child(
                 v_flex()
                     .flex_1()
@@ -2050,6 +2081,7 @@ impl Render for UsageView {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            .bg(cx.theme().colors.list)
                             .child(
                                 v_flex()
                                     .w_full()
@@ -2101,7 +2133,8 @@ fn open_link(
 ) -> impl IntoElement {
     let view = cx.weak_entity();
     let resource_id = resource_id.clone();
-    quiet_open_button(id, name.to_owned(), cx)
+    quiet_button(id, cx)
+        .label(name.to_owned())
         .text_color(cx.theme().foreground)
         .max_w_full()
         .when_some(

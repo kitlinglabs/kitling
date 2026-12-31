@@ -3,6 +3,9 @@
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::verify::mount::{init, seed_resource_page, test_shell};
+use desktop_app::agent_setup::{
+    CliInstall, CliInstallError, McpClient, McpConnectError, McpConnection,
+};
 use desktop_app::navigation::Route;
 use desktop_app::preferences::ThemePreference;
 use desktop_app::verify_faults::{ReadFault, VerifyFaults};
@@ -14,7 +17,7 @@ use gpui::{
 };
 use std::{
     cell::{Cell, RefCell},
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
@@ -896,5 +899,61 @@ impl desktop_app::editors::Editors for RecordedEditors {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push((path.to_path_buf(), with));
+    }
+}
+
+/// The command-line tool installed, with some harnesses connected; Connect registers Kitling in
+/// the rest.
+pub(crate) struct Connections(std::sync::Mutex<Vec<domain::harness::HarnessId>>);
+
+impl Connections {
+    pub(crate) fn with(
+        connected: impl IntoIterator<Item = domain::harness::HarnessId>,
+    ) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self(std::sync::Mutex::new(connected.into_iter().collect())))
+    }
+
+    fn connected(&self) -> std::sync::MutexGuard<'_, Vec<domain::harness::HarnessId>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl desktop_app::agent_setup::AgentSetup for Connections {
+    fn cli_install(&self) -> CliInstall {
+        CliInstall::Installed("/usr/local/bin/kitling".into())
+    }
+    fn install_cli(&self) -> Result<PathBuf, CliInstallError> {
+        Err(CliInstallError::Sandboxed)
+    }
+    fn settings_path(&self, _: McpClient) -> Option<PathBuf> {
+        None
+    }
+    fn connection(&self, client: McpClient) -> McpConnection {
+        if self.connected().contains(&client.harness()) {
+            McpConnection::Connected
+        } else {
+            McpConnection::NotConnected
+        }
+    }
+    fn settings_file_to_open(&self, _: McpClient) -> std::io::Result<Option<PathBuf>> {
+        Ok(None)
+    }
+    fn connect(&self, client: McpClient) -> Result<(), McpConnectError> {
+        self.connected().push(client.harness());
+        Ok(())
+    }
+    fn install_command_line_tools(&self) {}
+    fn uninstall_plugin(&self, _: domain::harness::HarnessId, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn switch_plugin_skill(
+        &self,
+        _: domain::harness::HarnessId,
+        _: &str,
+        _: bool,
+    ) -> Result<(), String> {
+        Ok(())
     }
 }

@@ -150,22 +150,15 @@ fn search_keys_move_through_results_and_escape_leaves(cx: &mut TestAppContext) {
     assert_eq!(focused(cx, "discover-result-pick-notes-open"), Some(true));
     cx.simulate_keystrokes("down");
     redraw(&view, cx);
-    assert_eq!(
-        focused(cx, "discover-result-pick-notes-open"),
-        Some(true),
-        "one row of cards: ↓ has nowhere to go"
-    );
-    cx.simulate_keystrokes("right");
-    redraw(&view, cx);
     assert_eq!(focused(cx, "discover-result-pick-tags-open"), Some(true));
-    cx.simulate_keystrokes("right");
+    cx.simulate_keystrokes("down");
     redraw(&view, cx);
     assert_eq!(
         focused(cx, "discover-result-pick-tags-open"),
         Some(true),
-        "the last card stays"
+        "the last row stays"
     );
-    cx.simulate_keystrokes("left");
+    cx.simulate_keystrokes("up");
     redraw(&view, cx);
     assert_eq!(focused(cx, "discover-result-pick-notes-open"), Some(true));
     cx.simulate_keystrokes("escape");
@@ -328,7 +321,7 @@ fn a_directory_result_is_flagged_detailed_and_installed(cx: &mut TestAppContext)
     assert_eq!(focused(cx, "discover-detail-install"), Some(true));
     assert_eq!(
         label_of(cx, "discover-detail-address").as_deref(),
-        Some("Open in browser: github.com/anthrop1cs/skills")
+        Some("anthrop1cs/skills, opens in your browser")
     );
     assert!(
         !present(cx, "discover-details"),
@@ -591,6 +584,7 @@ fn install_is_demoted_to_neutral_when_instructions_fail_to_load() {
         repository_detail_install_role(Some(&InstructionsState::Loaded(Arc::new(
             runtime::discovery::Instructions {
                 text: "# Instructions".to_owned(),
+                description: None,
                 shortened: false,
             },
         )))),

@@ -47,13 +47,26 @@ fn from_plugin(detail: &mut ResourceDetail, harness: HarnessId, plugin: &str) {
     });
 }
 
-/// Each line as (what to type, who takes it, the copy button's name).
-fn lines(run_with: &RunWith) -> Vec<(&str, &str, &str)> {
-    run_with
+/// Each line as (what to type, who takes it and where).
+fn assert_lines(run_with: &RunWith, expected: &[(&str, &str)]) {
+    let lines = run_with
         .lines
         .iter()
-        .map(|line| (&*line.text, &*line.who, &*line.copy_label))
-        .collect()
+        .map(|line| {
+            let names = super::names(&line.harnesses);
+            let mut who = crate::routes::resources::resource_presenters::some_harnesses(&names);
+            if let Some(place) = &line.place {
+                who.push_str(", ");
+                who.push_str(place);
+            }
+            (&*line.text, who)
+        })
+        .collect::<Vec<_>>();
+    let lines = lines
+        .iter()
+        .map(|(text, who)| (*text, who.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(lines, expected);
 }
 
 fn run(detail: &ResourceDetail) -> RunWith {
@@ -76,22 +89,14 @@ fn a_skill_shows_exactly_what_each_harness_takes() {
     }
     let run_with = run(&detail);
     assert_eq!(run_with.label, RUN_WITH);
-    assert_eq!(
-        lines(&run_with),
-        [
-            (
-                "/deploy",
-                "Claude Code and Cursor",
-                "Copy the command for Claude Code and Cursor"
-            ),
-            ("$deploy", "Codex", "Copy the command for Codex"),
-            ("@deploy", "OpenCode", "Copy the command for OpenCode"),
-            (
-                "/skill:deploy",
-                "Pi and omp",
-                "Copy the command for Pi and omp"
-            ),
-        ]
+    assert_lines(
+        &run_with,
+        &[
+            ("/deploy", "Claude Code and Cursor"),
+            ("$deploy", "Codex"),
+            ("@deploy", "OpenCode"),
+            ("/skill:deploy", "Pi and omp"),
+        ],
     );
     assert_eq!(
         run_with.hint.as_deref(),
@@ -104,10 +109,7 @@ fn a_skill_no_harness_runs_by_hand_shows_its_name() {
     let mut detail = detail(ResourceKind::Skill, "deploy", None);
     deliver(&mut detail, HarnessId::Amp);
     let run_with = run(&detail);
-    assert_eq!(
-        lines(&run_with),
-        [("deploy", "Amp", "Copy the command for Amp")]
-    );
+    assert_lines(&run_with, &[("deploy", "Amp")]);
     assert_eq!(
         run_with.hint.as_deref(),
         Some("Amp loads it automatically.")
@@ -121,12 +123,9 @@ fn a_harness_reading_another_harnesss_skills_folder_has_its_line() {
     let mut detail = detail(ResourceKind::Skill, "deploy", None);
     deliver(&mut detail, HarnessId::Codex);
     detail.targets.push(test_target("target-pi", HarnessId::Pi));
-    assert_eq!(
-        lines(&run(&detail)),
-        [
-            ("$deploy", "Codex", "Copy the command for Codex"),
-            ("/skill:deploy", "Pi", "Copy the command for Pi"),
-        ]
+    assert_lines(
+        &run(&detail),
+        &[("$deploy", "Codex"), ("/skill:deploy", "Pi")],
     );
 }
 
@@ -135,20 +134,15 @@ fn a_skill_claude_code_gets_from_its_own_plugin_is_run_from_that_plugin() {
     let mut detail = detail(ResourceKind::Skill, "agents-sdk", Some("cloudflare"));
     from_plugin(&mut detail, HarnessId::ClaudeCode, "cloudflare");
     deliver(&mut detail, HarnessId::Codex);
-    assert_eq!(
-        lines(&run(&detail)),
-        [
+    assert_lines(
+        &run(&detail),
+        &[
             (
                 "/cloudflare:agents-sdk",
                 "Claude Code, from plugin cloudflare",
-                "Copy the command for Claude Code"
             ),
-            (
-                "$cloudflare-agents-sdk",
-                "Codex",
-                "Copy the command for Codex"
-            ),
-        ]
+            ("$cloudflare-agents-sdk", "Codex"),
+        ],
     );
 }
 
@@ -157,16 +151,12 @@ fn a_plugin_item_kitling_delivers_carries_its_plugins_name() {
     let mut detail = detail(ResourceKind::Skill, "review", Some("moonpay"));
     deliver(&mut detail, HarnessId::ClaudeCode);
     deliver(&mut detail, HarnessId::Codex);
-    assert_eq!(
-        lines(&run(&detail)),
-        [
-            (
-                "/moonpay-review",
-                "Claude Code",
-                "Copy the command for Claude Code"
-            ),
-            ("$moonpay-review", "Codex", "Copy the command for Codex"),
-        ]
+    assert_lines(
+        &run(&detail),
+        &[
+            ("/moonpay-review", "Claude Code"),
+            ("$moonpay-review", "Codex"),
+        ],
     );
 }
 
@@ -192,13 +182,9 @@ fn an_agent_is_named_without_a_slash_and_says_how_it_is_used() {
     }
     let run_with = run(&detail);
     assert_eq!(run_with.label, AGENT_NAME);
-    assert_eq!(
-        lines(&run_with),
-        [(
-            "docs-writer",
-            "Claude Code, Codex and Cursor",
-            "Copy the agent name for Claude Code, Codex and Cursor"
-        ),]
+    assert_lines(
+        &run_with,
+        &[("docs-writer", "Claude Code, Codex and Cursor")],
     );
     assert_eq!(run_with.hint.as_deref(), Some(AGENT_HINT));
 }
@@ -216,13 +202,9 @@ fn a_command_is_typed_with_a_slash_everywhere() {
     }
     let run_with = run(&detail);
     assert_eq!(run_with.label, RUN_WITH);
-    assert_eq!(
-        lines(&run_with),
-        [(
-            "/summarize-diff",
-            "Claude Code, Cursor and 2 others",
-            "Copy the command for Claude Code, Cursor and 2 others"
-        ),]
+    assert_lines(
+        &run_with,
+        &[("/summarize-diff", "Claude Code, Cursor and 2 others")],
     );
     assert_eq!(run_with.hint, None);
 }
@@ -243,16 +225,12 @@ fn a_projects_copies_keep_their_plain_name_and_say_which_project() {
         target.scope = Scope::Project;
         target.project_id = Some("project-1".into());
     }
-    assert_eq!(
-        lines(&run(&detail)),
-        [
-            (
-                "/deploy",
-                "Claude Code, in ember",
-                "Copy the command for Claude Code"
-            ),
-            ("$deploy", "Codex, in ember", "Copy the command for Codex"),
-        ]
+    assert_lines(
+        &run(&detail),
+        &[
+            ("/deploy", "Claude Code, in ember"),
+            ("$deploy", "Codex, in ember"),
+        ],
     );
 }
 
@@ -277,10 +255,7 @@ fn the_persons_own_copy_runs_under_its_folders_name() {
     }];
     detail.resource = domain::resource::Resource::try_from_fields(fields)
         .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        lines(&run(&detail)),
-        [("/review", "Claude Code", "Copy the command for Claude Code")]
-    );
+    assert_lines(&run(&detail), &[("/review", "Claude Code")]);
 }
 
 #[test]

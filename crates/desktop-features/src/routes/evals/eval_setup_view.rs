@@ -380,13 +380,7 @@ impl EvalSetupView {
                 this.child(muted_line("eval-setup-cannot-run", line, cx).px_4().py_3())
             });
         let drafting = form.has_ticked_harness().then(|| {
-            self.render_drafting_panel(
-                form,
-                problem_for(Some(ModelSlot::Drafting)),
-                &typed,
-                &view,
-                cx,
-            )
+            self.render_drafting_panel(form, problem_for(Some(ModelSlot::Drafting)), &view, cx)
         });
         v_flex()
             .gap_6()
@@ -408,7 +402,6 @@ impl EvalSetupView {
         &self,
         form: &SetupForm,
         problem: Option<String>,
-        typed: &impl Fn(ModelSlot) -> String,
         view: &WeakEntity<Self>,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -456,18 +449,10 @@ impl EvalSetupView {
                 } else {
                     model_picker.into_any_element()
                 };
-                let row_el = match self.mode {
-                    SetupMode::Gate => {
-                        SettingRow::new("eval-setup-drafting", form.drafting_line(typed))
-                            .wide_description(true)
-                    }
-                    SetupMode::Settings => {
-                        SettingRow::new("eval-setup-drafting", display_name(harness))
-                            .leading(icon(harness, cx.theme().mode.is_dark()))
-                    }
-                }
-                .described(copy::DRAFTING_DETAIL)
-                .field(controls);
+                let row_el = SettingRow::new("eval-setup-drafting", display_name(harness))
+                    .leading(icon(harness, cx.theme().mode.is_dark()))
+                    .described(copy::DRAFTING_DETAIL)
+                    .field(controls);
                 v_flex()
                     .gap_2()
                     .child(row_el)

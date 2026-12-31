@@ -35,7 +35,7 @@ fn context(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
         .act(Act::WaitMs(1_000)))
 }
 
-/// Use in… lists each harness that is on, with what picking it copies.
+/// Use in lists each harness that is on, with what picking it copies.
 fn in_harnesses(saved: Scenario) -> Scenario {
     let item = |name| Query::role(RoleName::Menuitem).named(name);
     saved

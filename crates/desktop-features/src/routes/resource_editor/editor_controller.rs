@@ -109,12 +109,12 @@ impl ResourceEditorController {
                 | ResourceRouteEvent::LeaveVersionHistory
                 | ResourceRouteEvent::DeletionsEnded
                 | ResourceRouteEvent::ManageHarnesses
+                | ResourceRouteEvent::ShowSources
                 | ResourceRouteEvent::ShowProject(_)
                 | ResourceRouteEvent::OpenEvalSheet(_)
                 | ResourceRouteEvent::SeeEvalCases(_)
                 | ResourceRouteEvent::OpenInEvals(_)
-                | ResourceRouteEvent::OpenResource(_)
-                | ResourceRouteEvent::ShowTag(_) => {}
+                | ResourceRouteEvent::OpenResource(_) => {}
             },
         )];
         subscriptions.push(cx.subscribe_in(

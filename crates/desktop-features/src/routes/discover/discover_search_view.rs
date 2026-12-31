@@ -5,11 +5,12 @@ use super::discover_picks::{InstructionsState, ResultInstall};
 use super::discover_presenters::{
     CHECK_BEFORE_INSTALL_ALL, CHECK_PLUGINS, CLEAR_SEARCH, COULDNT_LOAD_INSTRUCTIONS,
     COULDNT_LOAD_SKILLS, INSTRUCTIONS, INSTRUCTIONS_SHORTENED, KITLING_PICKS, LOADING_INSTRUCTIONS,
-    NO_MATCHES_HINT, NOT_REVIEWED_BY_KITLING, READ_BEFORE_INSTALL, RESULTS, SHOW_ALL, SHOW_PLUGINS,
-    SKILLS_INSIDE, bundle_number, bundle_preview, collection_line, detail_facts, entry_kind_line,
-    install_entry_text, install_result_label, instructions_link, marketplace_address,
-    no_matches_title, plugin_collection_line, plugin_fit, plugin_kind, plugin_page, popular_label,
-    popular_title, result_label, results_heading, show_plugins_label, sort_number, source_page,
+    NAME_IN_LIBRARY, NO_MATCHES_HINT, NOT_REVIEWED_BY_KITLING, READ_BEFORE_INSTALL, RESULTS,
+    SHOW_ALL, SHOW_PLUGINS, SKILLS_INSIDE, bundle_number, collection_line, detail_facts,
+    entry_kind_line, install_entry_text, install_result_label, instructions_link,
+    marketplace_address, no_matches_title, plugin_collection_line, plugin_fit, plugin_kind,
+    plugin_page, popular_label, popular_title, result_label, results_heading, show_plugins_label,
+    sort_number, source_page, whole_description,
 };
 use super::discover_search::{
     DiscoverResult, Follows, ResultFilter, ResultKind, follows_repository, pick_in_library,
@@ -24,7 +25,7 @@ use crate::routes::discover::sources::add_from_git::{GETTING_FILES, Recovery};
 use crate::routes::resources::resource_presenters::{resource_markdown, resource_text_style};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::empty_state::EmptyState;
-use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::hidden_heading::hidden_heading;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, muted_line, status_line};
 use domain::trust::visible_text;
@@ -119,7 +120,7 @@ impl DiscoverView {
                     name: result.name.clone(),
                     sub: Some(sub),
                     meta: Some(meta),
-                    line: bundle_preview(bundle),
+                    line: String::new(),
                 }
             }
             ResultKind::Pick(_) => RowText {
@@ -307,18 +308,6 @@ impl DiscoverView {
         )
     }
 
-    pub(super) fn result_row(&self, result: &DiscoverResult, cx: &Context<Self>) -> AnyElement {
-        let (text, parts, open) = self.result_parts(result, cx);
-        self.list_row(
-            &format!("discover-result-{}", result.key),
-            &result.key,
-            text,
-            parts,
-            move |this, window, cx| open(this, window, cx),
-            cx,
-        )
-    }
-
     pub(super) fn result_item(
         &self,
         result: &DiscoverResult,
@@ -447,9 +436,12 @@ impl DiscoverView {
                             .text_color(cx.theme().muted_foreground)
                             .child(caption),
                     )
-                    .child(
-                        self.card_grid(id, rows.iter().map(|result| self.result_row(result, cx))),
-                    )
+                    .child(Self::row_list(
+                        id,
+                        rows.iter()
+                            .enumerate()
+                            .map(|(index, result)| self.result_item(result, index == 0, cx)),
+                    ))
             })
         };
         let mut content = vec![
@@ -458,7 +450,7 @@ impl DiscoverView {
                 .key_context(DISCOVER_RESULTS_CONTEXT)
                 .role(Role::Group)
                 .aria_label(RESULTS)
-                .gap_5()
+                .gap_3()
                 .child(self.results_header(results.len(), cx))
                 .children(group(
                     "discover-result-picks",
@@ -559,10 +551,14 @@ impl DiscoverView {
                 ))
             })
             .child(
-                app_button(
-                    SharedString::from(format!("{id}-install")),
-                    leads.unwrap_or(ButtonRole::Neutral),
-                )
+                if detail.is_some() {
+                    app_button(
+                        SharedString::from(format!("{id}-install")),
+                        leads.unwrap_or(ButtonRole::Neutral),
+                    )
+                } else {
+                    Self::install_button(format!("{id}-install"), ButtonRole::Neutral, cx)
+                }
                 .label(if fetching {
                     GETTING_FILES.to_owned()
                 } else {
@@ -695,7 +691,7 @@ impl DiscoverView {
         }
     }
 
-    /// A skill's instructions in a panel, rendered as the Library renders an installed skill's.
+    /// A skill's instructions, rendered as the Library renders an installed skill's.
     /// Their links go through [`instructions_link`], since the text is untrusted. Lines while
     /// they load, and one line with Retry if they could not be read. Nothing for what has none.
     fn instructions_section(
@@ -706,7 +702,6 @@ impl DiscoverView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let state = self.picks.read(cx).instructions(key)?.clone();
-        let theme = cx.theme();
         let body = match state {
             InstructionsState::Loading => v_flex()
                 .id("discover-instructions-loading")
@@ -780,22 +775,14 @@ impl DiscoverView {
                 .role(Role::Group)
                 .aria_label(title)
                 .w_full()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .overflow_hidden()
-                .child(
-                    heading("discover-instructions-label", title, 2)
-                        .px_4()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .bg(theme.secondary)
-                        .text_xs()
-                        .font_medium()
-                        .text_color(theme.muted_foreground),
-                )
-                .child(div().px_4().py_3().child(body))
+                .gap_3()
+                // Instructions speak for themselves; what a repository holds is named.
+                .child(if title == SKILLS_INSIDE {
+                    Self::section_heading("discover-instructions-label", title)
+                } else {
+                    hidden_heading("discover-instructions-label", title, 2).into_any_element()
+                })
+                .child(body)
                 .into_any_element(),
         )
     }
@@ -810,6 +797,14 @@ impl DiscoverView {
         let installed = plugin_kind(marketplace, plugin)
             .is_some_and(|kind| self.sources.read(cx).has_plugin(&kind));
         (!installed).then_some(Trust::Unreviewed(CHECK_PLUGINS))
+    }
+
+    fn detail_description(&self, result: &DiscoverResult, cx: &Context<Self>) -> String {
+        let read = match self.picks.read(cx).instructions(&result.key) {
+            Some(InstructionsState::Loaded(read)) => read.description.as_deref(),
+            _ => None,
+        };
+        whole_description(&result.description, read).to_owned()
     }
 
     pub(super) fn result_detail(
@@ -906,10 +901,10 @@ impl DiscoverView {
             DetailPage {
                 name: Self::result_name(result),
                 by,
-                line: result.description.clone(),
+                line: self.detail_description(result, cx),
                 address,
                 control,
-                caption: Some(self.install_caption(added, named, cx)),
+                caption: (named && !added).then_some(NAME_IN_LIBRARY),
                 trust,
                 facts,
                 status,

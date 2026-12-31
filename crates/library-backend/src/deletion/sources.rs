@@ -41,7 +41,7 @@ pub(crate) fn rendered_copy_digest(
 }
 
 /// Whether the copy `source` names holds, byte for byte, what delivery writes there for
-/// `resource`, whose own text is loaded.
+/// `resource`.
 pub(crate) fn holds_rendered_copy(
     resource: &domain::resource::Resource,
     bundle: &engine::canonical_bundle::CanonicalBundle,
@@ -77,6 +77,14 @@ fn rendered_copy(
     // Rendered as Kitling delivers it where it owns the folder: not in place of this copy.
     let mut delivered = resource.clone();
     delivered.replace_sources(Vec::new()).ok()?;
+    // A Resource read as metadata has no text, and one rendered without it matches nothing.
+    let entrypoint = bundle
+        .files()
+        .iter()
+        .find(|file| file.relative_path == resource.entrypoint_path)?;
+    delivered
+        .hydrate_entrypoint_content(std::str::from_utf8(&entrypoint.content).ok()?.to_owned())
+        .ok()?;
     let target = HarnessTarget {
         id: domain::identifiers::TargetId::try_new(format!("source:{}", source.id)).ok()?,
         harness: source.harness,

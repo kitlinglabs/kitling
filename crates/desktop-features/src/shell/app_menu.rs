@@ -221,7 +221,7 @@ fn app_menus(checking_sources: bool, sheet_open: bool) -> Vec<Menu> {
             items: vec![
                 MenuItem::action("Kitling Guide", ShowGuide).disabled(sheet_open),
                 MenuItem::action("What’s New in Kitling", ShowWhatsNew).disabled(sheet_open),
-                MenuItem::action("Report a Problem…", ReportProblem).disabled(sheet_open),
+                MenuItem::action("Report a Problem", ReportProblem).disabled(sheet_open),
                 MenuItem::action("Check for Updates", CheckForUpdates).disabled(sheet_open),
                 MenuItem::separator(),
                 MenuItem::action("About Kitling", ShowAbout).disabled(sheet_open),
@@ -338,8 +338,8 @@ mod tests {
         assert!(has_item("Help", "Kitling Guide", &ShowGuide));
         assert!(has_item("Help", "What’s New in Kitling", &ShowWhatsNew));
         assert!(
-            has_item("Help", "Report a Problem…", &ReportProblem),
-            "the native menu's item opens a sheet, so it ends in an ellipsis"
+            has_item("Help", "Report a Problem", &ReportProblem),
+            "the native menu's item opens the sheet"
         );
         assert!(
             has_item("Edit", "Find", &FocusSearch),

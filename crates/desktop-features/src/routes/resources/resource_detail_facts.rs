@@ -1,12 +1,13 @@
-//! The detail pane's facts: its Source, Versions, Tags and Permissions, then the exceptions the
-//! name and body do not show (where it is missing, a plugin copy to remove, decisions waiting,
-//! the user's own copies, any other copy that needs attention). The follow banner above the
-//! facts lives here too.
+//! The detail pane's facts: one metadata bar of chips (the harnesses that have the Resource,
+//! what to type, its version, source and tags), then a row for each exception the bar does not
+//! show (Off, permissions, a source that needs the user, a plugin copy to remove, decisions
+//! waiting, the user's own copies, any other copy that needs attention). The banners below them
+//! live here too.
 
-use super::{
-    Banner, ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, banner_action,
-    emit_on_click,
-};
+use super::description::{ResourceDescriptionSnapshot, render_resource_description};
+use super::{Banner, ResourceDetailEvent, ResourceDetailView, banner_action, emit_on_click};
+use crate::features::document_canvas::{warning_strip, warning_words};
+use crate::features::harness_icons;
 use crate::features::menu::view_item;
 use crate::features::{harness_stack::HarnessAvatarStack, resource_components::kind_label};
 use crate::presenters::{CHOOSE_HARNESSES, FINISH_SETUP};
@@ -15,7 +16,7 @@ use crate::routes::library::library_collection_view::tag_popover::{
     TagAddHandler, TagToggleHandler, render_tag_picker_body,
 };
 use crate::routes::library::request_presenters::REVIEW;
-use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS, open_tag_label};
+use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS};
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
@@ -26,33 +27,28 @@ use crate::routes::resources::resource_presenters::{
     UNINSTALL_PLUGIN, UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations, attention_text,
     built_in_locations, built_in_text, delivery_exception_copy, plugin_uninstall_failed,
 };
-use crate::routes::resources::run_with::{AGENT_NAME, NOT_DELIVERED, RunWith, RunWithLine};
+use crate::routes::resources::run_with::{NOT_DELIVERED, RunWith};
 use crate::routes::resources::version_picker::{
     LOADING_VERSIONS, PickerList, SHOW_FULL_HISTORY, VERSIONS_LOAD_FAILED, VersionPicker,
     VersionPickerFact, trigger_accessible_name,
 };
 use desktop_app::setup_stage::{SetupStage, SetupStageModel};
 use desktop_ui::primitives::button::{
-    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, quiet_open_button,
-    tag_button,
+    ButtonRole, CHIP_HEIGHT, CHIP_PADDING, button as app_button, chip_button, icon_button,
+    quiet_button, quiet_chip_button, quiet_open_button,
 };
-use desktop_ui::primitives::copy::copy_button;
+use desktop_ui::primitives::copy::COPIED;
 use desktop_ui::primitives::feedback::busy_indicator;
 use desktop_ui::primitives::notice::Notice;
-use desktop_ui::primitives::status::{
-    Tone, announce, badge as status_badge, muted_line, status_line,
-};
+use desktop_ui::primitives::status::{Tone, announce, badge as status_badge, status_line};
 use domain::{harness::HarnessId, resource::ResourceKind};
-use gpui::{
-    AnyElement, App, Entity, Pixels, Role, SharedString, WeakEntity, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, Entity, Role, SharedString, WeakEntity, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
     input::InputState,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     popover::Popover,
-    skeleton::Skeleton,
     tooltip::Tooltip,
     v_flex,
 };
@@ -77,33 +73,32 @@ pub(super) struct ExcludedTarget {
     pub(super) include: &'static str,
 }
 
-/// The Resource's facts, then the lines for its exceptions.
+/// The Resource's metadata bar, its description, then the rows for its exceptions.
 #[derive(Clone, IntoElement)]
 pub(super) struct FactsStrip {
+    pub(super) description: ResourceDescriptionSnapshot,
     /// The Resource's kind (`Skill`, `Agent`, `Command`, `Instruction`).
     pub(super) kind: ResourceKind,
-    /// Whether the Type row shows: only where kinds mix.
+    /// Whether the bar starts with the kind: only where kinds mix.
     pub(super) show_type: bool,
     /// The AI harnesses the Resource is currently available in, in display order.
     pub(super) harnesses: Arc<[HarnessId]>,
     /// What to type to run it in each harness that has it. `None` for Instructions, which
     /// nothing runs by name.
     pub(super) run_with: Option<Arc<RunWith>>,
-    /// "3 versions, changed 2m ago": opens the version history. None until the count is read,
-    /// when the row keeps its place with a placeholder.
-    pub(super) versions: Option<String>,
-    /// With two or more versions: the picker naming the version in use, in its place.
+    /// With two or more versions: the picker naming the version in use. With one the bar says
+    /// nothing; More actions opens Version history.
     pub(super) version_picker: Option<VersionPickerFact>,
-    /// The Resource's tags: a row of chips, each opening its tag's page, then Add tag.
+    /// The Resource's tags: plain pills, then Add tag.
     pub(super) tags: Arc<[String]>,
     /// State for the inline tag picker popover alongside the tag chips.
     pub(super) tag_picker: DetailTagPicker,
-    /// The marketplaces the Skill was added to, one row each, under Versions.
+    /// The marketplaces the Skill was added to, one row each.
     pub(super) publications: Vec<PublicationRow>,
     pub(super) facts: Arc<[InstallationFact]>,
     /// The source the Resource follows, as one status line.
     pub(super) source_line: Option<SourceLine>,
-    /// It was installed without the tool permissions it asks for: the Permissions row.
+    /// It was installed without the tool permissions it asks for: a row says so.
     pub(super) permissions: Option<PermissionsFact>,
     /// Unapproved permissions cannot be read or left out, so nothing is sent until approved.
     pub(super) permissions_unreadable: bool,
@@ -127,7 +122,7 @@ pub(super) struct FactsStrip {
     pub(super) view: WeakEntity<ResourceDetailView>,
     /// The Library's line beside the details already says no AI harness gets anything.
     pub(super) library_says_no_harness: bool,
-    /// Owns which Run with line was just copied.
+    /// Owns which command was just copied.
     pub(super) inspector: Entity<ResourceInspectorView>,
 }
 
@@ -135,11 +130,11 @@ impl RenderOnce for FactsStrip {
     #[allow(clippy::too_many_lines)]
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
+            description,
             kind,
             show_type,
             harnesses,
             run_with,
-            versions,
             version_picker,
             tags,
             tag_picker,
@@ -162,9 +157,6 @@ impl RenderOnce for FactsStrip {
         // Off, no harness gets the Resource on purpose: its line says where a copy stays, and
         // nothing about delivery waits for the user.
         let on = off_line.is_none();
-        let run_with = on.then_some(run_with).flatten();
-        // Delivered nowhere, Run with says so (with the way on) in the Harnesses row's place.
-        let delivered_nowhere = run_with.as_ref().is_some_and(|run| run.lines.is_empty());
         // An edited copy is named on its taken copy line, and the exception line names its own
         // copies: these lines are for the rest.
         let attention = attention_locations(&facts, &taken_copies.targets, exception.as_ref());
@@ -185,72 +177,62 @@ impl RenderOnce for FactsStrip {
             && !permissions_unreadable
             && !has_delivery_exception;
         let permissions_state = on.then_some(permissions).flatten();
-        // Every label column widens to fit Permissions or Agent name when it shows, so the
-        // values line up.
-        let agent_name = run_with.as_ref().is_some_and(|run| run.label == AGENT_NAME);
-        let labels = px(if permissions_state.is_some() || agent_name {
-            WIDE_FACT_LABEL_WIDTH
-        } else {
-            FACT_LABEL_WIDTH
-        });
+        // A source that needs nothing from the user is one more chip; otherwise a row of its own.
+        let (source_chip, source_row) = match source_line {
+            Some(line) if needs_user(&line) => (None, Some(line)),
+            line => (line, None),
+        };
+        // A Target the user deselected offers its own Send below; otherwise no harness is
+        // enabled, and enabling one is the way on.
+        let set_up = (installed_nowhere && excluded_targets.is_empty())
+            .then(|| set_up_action(SetupStageModel::get(cx).read(cx).stage()));
+        let bar = MetadataBar {
+            kind: show_type.then_some(kind),
+            harnesses: on.then_some(harnesses),
+            run_with,
+            set_up,
+            facts: Arc::clone(&facts),
+            not_synced: Arc::clone(&taken_copies.harnesses),
+            version_picker,
+            source: source_chip,
+            tags,
+            tag_picker,
+            view: view.clone(),
+            inspector: inspector.clone(),
+        };
 
         v_flex()
             .id("resource-facts")
             .debug_selector(|| "resource-facts".to_owned())
             .role(Role::Group)
-            .aria_label("Installation")
+            .aria_label("Details")
             .w_full()
-            .gap_1p5()
+            .gap_3()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
+            .child(bar.render(cx))
+            .child(
+                // The description sets its own type; the rows' small muted type isn't for its field.
+                div()
+                    .w_full()
+                    .text_base()
+                    .text_color(cx.theme().foreground)
+                    .child(render_resource_description(description, cx)),
+            )
             .when_some(off_line, |this, line| {
                 this.child(off_line_row(line, view.clone(), cx))
             })
-            .when(show_type, |this| this.child(type_row(kind, labels, cx)))
-            .when(on, |this| {
-                // A Target the user deselected offers its own Send below; otherwise no harness
-                // is enabled, and enabling one is the way on.
-                let set_up = (installed_nowhere && excluded_targets.is_empty()).then(|| {
-                    (
-                        view.clone(),
-                        set_up_action(SetupStageModel::get(cx).read(cx).stage()),
-                    )
-                });
-                if let Some(run_with) = run_with {
-                    let harnesses_row = (!delivered_nowhere).then(|| {
-                        harnesses_row(HarnessesDisplay::present(&harnesses, cx), labels, cx)
-                    });
-                    let copied = inspector.read(cx);
-                    let run_with_row = run_with_row(&run_with, set_up, labels, &view, copied, cx);
-                    return this.children(harnesses_row).child(run_with_row);
-                }
-                let display = if !harnesses.is_empty() {
-                    HarnessesDisplay::present(&harnesses, cx)
-                } else if installed_nowhere {
-                    HarnessesDisplay::InstalledNowhere { set_up }
-                } else {
-                    HarnessesDisplay::None
-                };
-                this.child(harnesses_row(display, labels, cx))
+            .when_some(source_row, |this, line| {
+                this.child(source_status_line(line, view.clone(), cx))
             })
-            .when_some(source_line, |this, line| {
-                this.child(fact_row(
-                    "resource-source-fact-value",
-                    "Source",
-                    labels,
-                    source_status_line(line, view.clone(), cx),
-                ))
-            })
-            .child(versions_row(versions, version_picker, labels, &view, cx))
-            .child(tags_row(&tags, tag_picker, labels, &view, cx))
             .when_some(permissions_state, |this, state| {
-                this.child(permissions_row(state, labels, view.clone(), cx))
+                this.child(permissions_row(state, view.clone(), cx))
             })
             .children(
                 publications
                     .into_iter()
                     .enumerate()
-                    .map(|(index, row)| publication_row(index, row, labels, &view, cx)),
+                    .map(|(index, row)| publication_row(index, row, &view, cx)),
             )
             // A harness that loads it from its own plugin still does when it is Off: the line
             // says so, with Uninstall plugin where the harness's own command can remove it.
@@ -296,12 +278,11 @@ impl RenderOnce for FactsStrip {
                 })
                 .when(!attention.is_empty(), |this| {
                     this.child(
-                        v_flex()
+                        warning_strip(v_flex(), cx)
                             .id("resource-attention")
                             .test_support()
                             .role(Role::Group)
                             .aria_label("Needs attention")
-                            .gap_1p5()
                             .children(attention.iter().enumerate().map(|(index, location)| {
                                 status_line(
                                     ("resource-attention-copy", index),
@@ -327,6 +308,113 @@ impl RenderOnce for FactsStrip {
     }
 }
 
+/// The one row of chips under the title, wrapping when the pane is narrow.
+struct MetadataBar {
+    /// Shown only where kinds mix.
+    kind: Option<ResourceKind>,
+    /// The harnesses that have it; `None` while it is Off, when none does on purpose.
+    harnesses: Option<Arc<[HarnessId]>>,
+    run_with: Option<Arc<RunWith>>,
+    /// Delivered nowhere, the way on, when the details own it.
+    set_up: Option<(&'static str, ResourceDetailEvent)>,
+    facts: Arc<[InstallationFact]>,
+    /// The harnesses that keep a copy of their own; the rows below say why.
+    not_synced: Arc<[HarnessId]>,
+    version_picker: Option<VersionPickerFact>,
+    source: Option<SourceLine>,
+    tags: Arc<[String]>,
+    tag_picker: DetailTagPicker,
+    view: WeakEntity<ResourceDetailView>,
+    inspector: Entity<ResourceInspectorView>,
+}
+
+impl MetadataBar {
+    fn render(self, cx: &App) -> AnyElement {
+        let Self {
+            kind,
+            harnesses,
+            run_with,
+            set_up,
+            facts,
+            not_synced,
+            version_picker,
+            source,
+            tags,
+            tag_picker,
+            view,
+            inspector,
+        } = self;
+        let delivered = harnesses.as_ref().is_some_and(|harnesses| {
+            !harnesses.is_empty() && run_with.as_ref().is_none_or(|run| !run.lines.is_empty())
+        });
+        // Whether the first thing in the bar is filled, so its own edge is what lines up.
+        let starts_filled = kind.is_none()
+            && match &harnesses {
+                Some(_) => delivered || set_up.is_some(),
+                None => version_picker.is_none() && source.is_none() && !tags.is_empty(),
+            };
+        let mut chips: Vec<AnyElement> = Vec::with_capacity(tags.len() + 6);
+        chips.extend(kind.map(|kind| type_chip(kind).into_any_element()));
+        match harnesses {
+            Some(harnesses) if delivered => {
+                let (turned_on, turned_off) = split_turned_off(
+                    &harnesses,
+                    &desktop_app::preference_writer::turned_on_harnesses(cx),
+                );
+                let rows = harness_rows(
+                    &turned_on,
+                    &turned_off,
+                    run_with.as_deref(),
+                    &facts,
+                    &not_synced,
+                );
+                chips.push(
+                    harnesses_chip(turned_on, rows, run_with, &view, inspector, cx)
+                        .into_any_element(),
+                );
+            }
+            Some(_) => chips.push(not_delivered_chip(set_up, &view, cx).into_any_element()),
+            None => {}
+        }
+        chips.extend(
+            version_picker.map(|picker| version_chip(picker, &view, cx).into_any_element()),
+        );
+        chips.extend(source.map(|line| {
+            h_flex()
+                .min_h(px(CHIP_HEIGHT))
+                .min_w_0()
+                .max_w_full()
+                .px(px(CHIP_PADDING))
+                .child(source_status_line(line, view.clone(), cx))
+                .into_any_element()
+        }));
+        chips.extend(tags.iter().enumerate().map(|(index, tag)| {
+            tag_label(index, domain::trust::visible_text(tag).into(), cx).into_any_element()
+        }));
+        chips.push(add_tag_control(&tags, tag_picker, &view, cx).into_any_element());
+        h_flex()
+            .id("resource-metadata")
+            .debug_selector(|| "resource-metadata".to_owned())
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .children(chips.into_iter().enumerate().map(|(index, chip)| {
+                if index == 0 && !starts_filled {
+                    // Its words start on the column's edge; a wrapped line keeps that edge too.
+                    div()
+                        .min_w_0()
+                        .max_w_full()
+                        .ml(px(-CHIP_PADDING))
+                        .child(chip)
+                        .into_any_element()
+                } else {
+                    chip
+                }
+            }))
+            .into_any_element()
+    }
+}
+
 /// The Off line as the details show it.
 #[derive(Clone, Debug)]
 pub(super) struct OffLine {
@@ -336,7 +424,7 @@ pub(super) struct OffLine {
     pub(super) busy: bool,
 }
 
-/// "[Off] In your Library only [Turn on]": the first line of an Off Resource's facts.
+/// "[Off] In your Library only [Turn on]": the first row under an Off Resource's bar.
 fn off_line_row(line: OffLine, view: WeakEntity<ResourceDetailView>, cx: &App) -> impl IntoElement {
     let label = SharedString::from(format!("{OFF}. {}", line.reason));
     h_flex()
@@ -381,7 +469,6 @@ pub(super) struct PublicationRow {
 fn publication_row(
     index: usize,
     row: PublicationRow,
-    labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> AnyElement {
@@ -454,215 +541,372 @@ fn publication_row(
         .items_start()
         .gap_2()
         .min_w_0()
-        .child(div().flex_none().w(labels).child(MARKETPLACE_LABEL))
+        .child(div().flex_none().child(MARKETPLACE_LABEL))
         .child(div().flex_1().min_w_0().child(value))
         .into_any_element()
 }
 
-/// The Marketplace row's label: short enough for the facts' label column.
+/// What a Marketplace row starts with.
 const MARKETPLACE_LABEL: &str = "Shared";
 
-/// The width of a fact's label, so the values line up (fits "Harnesses" and "Run with");
-/// the wider one fits "Permissions" and "Agent name".
-pub(crate) const FACT_LABEL_WIDTH: f32 = 64.;
-const WIDE_FACT_LABEL_WIDTH: f32 = 76.;
-
-/// An `xsmall` button's own side padding. A borderless button that starts a value moves out by
-/// this much, so its words start where every other value's do.
-pub(crate) const FACT_BUTTON_PADDING: f32 = 4.;
-
-/// One fact: its muted label in a column `labels` wide, then its value. `value_id` names the
-/// value's cell. The cell is a row, so a value such as the Versions text keeps its own width and
-/// starts right after the label; in a plain block it would stretch and centre its words in the
-/// space left.
-pub(crate) fn fact_row(
-    value_id: &'static str,
-    label: &'static str,
-    labels: Pixels,
-    value: impl IntoElement,
-) -> impl IntoElement {
-    h_flex()
-        .items_center()
-        .gap_2()
-        .min_w_0()
-        .child(div().flex_none().w(labels).child(label))
-        .child(
-            h_flex()
-                .id(value_id)
-                .test_support()
-                .flex_1()
-                .min_w_0()
-                .child(value),
-        )
+/// A Resource's kind, first in the bar where kinds mix.
+fn type_chip(kind: ResourceKind) -> impl IntoElement {
+    let label = kind_label(kind);
+    div()
+        .id("resource-type-fact")
+        .test_support()
+        .role(Role::Label)
+        .aria_label(label)
+        .px(px(CHIP_PADDING))
+        .child(label)
 }
 
-/// One Run with line: what to type, its copy button, and who takes it.
-fn run_with_line(
-    index: usize,
-    line: &RunWithLine,
+/// A tag, as a soft filled pill. It only says the tag: Add tag changes the tags, and Filter
+/// narrows the list by one.
+fn tag_label(index: usize, tag: SharedString, cx: &App) -> impl IntoElement {
+    div()
+        .id(("resource-tag", index))
+        .test_support()
+        .role(Role::Label)
+        .aria_label(tag.clone())
+        .px_2()
+        .py_0p5()
+        .rounded_full()
+        .bg(cx.theme().secondary)
+        .text_xs()
+        .text_color(cx.theme().secondary_foreground)
+        .child(tag)
+}
+
+/// One harness that has the Resource, as the harnesses popover lists it: a row for each thing
+/// to type there.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct HarnessRow {
+    harness: HarnessId,
+    /// "from plugin cloudflare", "Update available", "not synced", "off in Kitling".
+    note: Option<SharedString>,
+    /// The command's position among the Run with lines, and what to type.
+    command: Option<(usize, SharedString)>,
+}
+
+/// The popover's rows: the harnesses the person turned on, then the ones that load a copy
+/// though turned off.
+fn harness_rows(
+    turned_on: &[HarnessId],
+    turned_off: &[HarnessId],
+    run_with: Option<&RunWith>,
+    facts: &[InstallationFact],
+    not_synced: &[HarnessId],
+) -> Vec<HarnessRow> {
+    let lines = run_with.map_or(&[][..], |run| &run.lines);
+    let mut rows = Vec::with_capacity(turned_on.len() + turned_off.len());
+    for (harnesses, off) in [(turned_on, false), (turned_off, true)] {
+        for &harness in harnesses {
+            let mut notes: Vec<&str> = Vec::new();
+            for fact in facts.iter().filter(|fact| fact.harness == harness) {
+                if let Some(status) = fact.status
+                    && !notes.contains(&status)
+                {
+                    notes.push(status);
+                }
+            }
+            if not_synced.contains(&harness) {
+                notes.push(NOT_SYNCED);
+            }
+            if off {
+                notes.push(OFF_IN_KITLING);
+            }
+            let row = |place: Option<&SharedString>, command| {
+                let note = place
+                    .map(SharedString::as_ref)
+                    .into_iter()
+                    .chain(notes.iter().copied())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                HarnessRow {
+                    harness,
+                    note: (!note.is_empty()).then(|| note.into()),
+                    command,
+                }
+            };
+            let before = rows.len();
+            rows.extend(
+                lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, line)| line.harnesses.contains(&harness))
+                    .map(|(index, line)| {
+                        row(line.place.as_ref(), Some((index, line.text.clone())))
+                    }),
+            );
+            if rows.len() == before {
+                rows.push(row(None, None));
+            }
+        }
+    }
+    rows
+}
+
+/// A harness that keeps a copy of its own.
+const NOT_SYNCED: &str = "not synced";
+/// A turned-off harness that still loads a copy another harness's folder holds.
+const OFF_IN_KITLING: &str = "off in Kitling";
+
+fn delivered_to(count: usize) -> String {
+    if count == 1 {
+        "Delivered to 1 harness".to_owned()
+    } else {
+        format!("Delivered to {count} harnesses")
+    }
+}
+
+/// The harnesses that have the Resource, as a stack of marks that opens the list of them: each
+/// by name, with its status and its own command to copy.
+fn harnesses_chip(
+    shown: Vec<HarnessId>,
+    rows: Vec<HarnessRow>,
+    run_with: Option<Arc<RunWith>>,
     view: &WeakEntity<ResourceDetailView>,
-    inspector: &ResourceInspectorView,
+    inspector: Entity<ResourceInspectorView>,
     cx: &App,
 ) -> impl IntoElement {
-    let text = line.text.clone();
-    let who = line.who.clone();
-    h_flex()
-        .items_center()
-        .gap_1()
-        .min_w_0()
-        .child(
-            div()
-                .id(("resource-run-with-text", index))
-                .test_support()
-                .role(Role::Label)
-                .aria_label(text.clone())
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_color(cx.theme().foreground)
-                .min_w_0()
-                .truncate()
-                .child(text),
+    let title = SharedString::from(delivered_to(shown.len()));
+    let names = shown
+        .iter()
+        .map(|harness| runtime::harness_catalog::display_name(*harness))
+        .collect::<Vec<_>>();
+    let view = view.clone();
+    Popover::new("resource-harnesses-popover")
+        .anchor(gpui::Anchor::TopLeft)
+        .trigger(
+            chip_button("resource-harnesses-chip")
+                .accessibility_label(format!(
+                    "Delivered to {}",
+                    crate::presenters::join_names(&names)
+                ))
+                .child(
+                    HarnessAvatarStack::new("resource-harnesses-stack", shown)
+                        .small()
+                        .cutout(cx.theme().secondary),
+                )
+                .child(Icon::new(IconName::ChevronDown).xsmall()),
         )
-        .child(
-            copy_button(
-                ("resource-copy-run-with", index),
-                line.copy_label.clone(),
-                inspector.invocation_copied(index),
-                cx,
-            )
-            .xsmall()
-            .on_click(emit_on_click(
-                view.clone(),
-                ResourceDetailEvent::CopyRunWith(index),
-            )),
-        )
-        .child(
-            div()
-                .id(("resource-run-with-who", index))
-                .test_support()
-                .role(Role::Label)
-                .aria_label(who.clone())
-                .min_w_0()
-                .truncate()
-                .child(who),
-        )
+        .content(move |_, _, cx| {
+            harnesses_popover(&title, &rows, run_with.as_deref(), &view, &inspector, cx)
+        })
 }
 
-/// The Run with row ("Agent name" for an Agent): each thing to type in monospace with a copy
-/// button and who takes it, then the hint. Delivered nowhere, it says so, with the way on when
-/// the detail pane owns it (`set_up`).
-fn run_with_row(
-    run_with: &RunWith,
-    set_up: Option<(
-        WeakEntity<ResourceDetailView>,
-        (&'static str, ResourceDetailEvent),
-    )>,
-    labels: Pixels,
+fn harnesses_popover(
+    title: &SharedString,
+    rows: &[HarnessRow],
+    run_with: Option<&RunWith>,
     view: &WeakEntity<ResourceDetailView>,
-    inspector: &ResourceInspectorView,
+    inspector: &Entity<ResourceInspectorView>,
     cx: &App,
 ) -> AnyElement {
-    let RunWith { label, lines, hint } = run_with;
-    let label = *label;
-    if lines.is_empty() {
-        // One line, centred on its button like every other fact.
-        let value = h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .id("resource-not-delivered")
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(NOT_DELIVERED)
-                    .child(NOT_DELIVERED),
-            )
-            .when_some(set_up, |this, (view, (label, event))| {
-                this.child(
-                    app_button("resource-set-up-harnesses", ButtonRole::Neutral)
-                        .label(label)
-                        .xsmall()
-                        .on_click(emit_on_click(view, event)),
-                )
-            });
-        return fact_row("resource-run-with-fact-value", label, labels, value).into_any_element();
-    }
-    let value = v_flex()
-        .min_w_0()
-        .gap_0p5()
-        .children(
-            lines
-                .iter()
-                .enumerate()
-                .map(|(index, line)| run_with_line(index, line, view, inspector, cx)),
+    let muted = cx.theme().muted_foreground;
+    v_flex()
+        .id("resource-harnesses-list")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(title.clone())
+        .min_w(px(HARNESSES_POPOVER_MIN_WIDTH))
+        .max_w(px(HARNESSES_POPOVER_MAX_WIDTH))
+        .gap_1()
+        .text_xs()
+        .child(
+            h_flex()
+                .justify_between()
+                .gap_4()
+                .pb_1()
+                .text_color(muted)
+                .child(title.clone())
+                .children(run_with.map(|run| div().pr(px(CHIP_PADDING)).child(run.label))),
         )
-        .when_some(hint.clone(), |this, hint| {
+        .children(
+            rows.iter()
+                .enumerate()
+                .map(|(index, row)| harness_row(index, row, view, inspector.read(cx), cx)),
+        )
+        .when_some(run_with.and_then(|run| run.hint.clone()), |this, hint| {
             this.child(
                 div()
                     .id("resource-run-with-hint")
                     .test_support()
                     .role(Role::Label)
                     .aria_label(hint.clone())
+                    .pt_1()
+                    .text_color(muted)
                     .child(hint),
             )
-        });
-    h_flex()
-        .items_start()
-        .gap_2()
-        .min_w_0()
-        .child(
-            h_flex()
-                .flex_none()
-                .w(labels)
-                .min_h(px(CONTROL_HEIGHT))
-                .items_center()
-                .child(label),
-        )
-        .child(
-            h_flex()
-                .id("resource-run-with-fact-value")
-                .test_support()
-                .flex_1()
-                .min_w_0()
-                .min_h(px(CONTROL_HEIGHT))
-                .items_center()
-                .child(value),
-        )
+        })
         .into_any_element()
 }
 
-/// The Tags row: one soft pill per tag (opening its tag page), then a quiet way to the shared
-/// tag picker on this Resource: "Add tag…" in muted words while it has no tag, a borderless `+`
+const HARNESSES_POPOVER_MIN_WIDTH: f32 = 260.;
+const HARNESSES_POPOVER_MAX_WIDTH: f32 = 420.;
+
+/// "Claude Code, from plugin cloudflare" and its command, which copies when pressed.
+fn harness_row(
+    index: usize,
+    row: &HarnessRow,
+    view: &WeakEntity<ResourceDetailView>,
+    inspector: &ResourceInspectorView,
+    cx: &App,
+) -> impl IntoElement {
+    let name = runtime::harness_catalog::display_name(row.harness);
+    let label = row
+        .note
+        .as_ref()
+        .map_or_else(|| name.to_owned(), |note| format!("{name}, {note}"));
+    h_flex()
+        .id(("resource-harness-row", index))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(label)
+        .justify_between()
+        .gap_4()
+        .min_h(px(CHIP_HEIGHT))
+        .child(
+            h_flex()
+                .min_w_0()
+                .gap_2()
+                .child(harness_icons::icon_with_size(
+                    row.harness,
+                    cx.theme().mode.is_dark(),
+                    px(14.),
+                ))
+                .child(div().flex_none().child(name))
+                .when_some(row.note.clone(), |this, note| {
+                    this.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(note),
+                    )
+                }),
+        )
+        .when_some(row.command.clone(), |this, (line, text)| {
+            let copied = inspector.invocation_copied(line);
+            this.child(
+                quiet_chip_button(("resource-copy-run-with", index), cx)
+                    .accessibility_label(if copied {
+                        COPIED.to_owned()
+                    } else {
+                        format!("Copy {text} for {name}")
+                    })
+                    .flex_none()
+                    .child(command_words(text, copied, cx))
+                    .child(copy_mark(copied, cx))
+                    .on_click(emit_on_click(
+                        view.clone(),
+                        ResourceDetailEvent::CopyRunWith(line),
+                    )),
+            )
+        })
+}
+
+/// A command in monospace, or "Copied" in the same space, so nothing beside it moves.
+fn command_words(text: SharedString, copied: bool, cx: &App) -> impl IntoElement {
+    div()
+        .relative()
+        .min_w(px(COPIED_WIDTH))
+        .child(
+            div()
+                .max_w(px(COMMAND_MAX_WIDTH))
+                .truncate()
+                .font_family(cx.theme().mono_font_family.clone())
+                .when(copied, gpui::Styled::invisible)
+                .child(text),
+        )
+        .when(copied, |this| {
+            this.child(
+                h_flex()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center()
+                    .child(COPIED),
+            )
+        })
+}
+
+/// Fits [`COPIED`] over a shorter command.
+const COPIED_WIDTH: f32 = 42.;
+const COMMAND_MAX_WIDTH: f32 = 240.;
+
+fn copy_mark(copied: bool, cx: &App) -> impl IntoElement {
+    if copied {
+        Icon::new(IconName::Check)
+            .xsmall()
+            .text_color(cx.theme().success)
+    } else {
+        Icon::new(IconName::Copy).xsmall()
+    }
+}
+
+/// "Not delivered yet", with the way on when the details own it.
+fn not_delivered_chip(
+    set_up: Option<(&'static str, ResourceDetailEvent)>,
+    view: &WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> impl IntoElement {
+    h_flex()
+        .h(px(CHIP_HEIGHT))
+        .pl(px(CHIP_PADDING))
+        .map(|this| {
+            if set_up.is_some() {
+                this.rounded(px(CHIP_HEIGHT / 2.)).bg(cx.theme().secondary)
+            } else {
+                this.pr(px(CHIP_PADDING))
+            }
+        })
+        .child(
+            div()
+                .id("resource-not-delivered")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(NOT_DELIVERED)
+                .child(NOT_DELIVERED),
+        )
+        .when_some(set_up, |this, (label, event)| {
+            this.child(
+                quiet_chip_button("resource-set-up-harnesses", cx)
+                    .label(label)
+                    .child(Icon::new(IconName::ChevronRight).xsmall())
+                    .text_color(cx.theme().foreground)
+                    .on_click(emit_on_click(view.clone(), event)),
+            )
+        })
+}
+
+/// The way to the shared tag picker on this Resource: "+ Tag" while it has no tag, a lone `+`
 /// after its tags.
-fn tags_row(
+fn add_tag_control(
     tags: &[String],
     picker: DetailTagPicker,
-    labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
     let counts: BTreeMap<String, usize> = tags.iter().map(|tag| (tag.clone(), 1)).collect();
-    let trigger = if tags.is_empty() {
-        quiet_button("resource-detail-tag-trigger", cx)
-            .label(ADD_TAG_PROMPT)
-            .accessibility_label(ADD_TAG_LABEL)
-            .ml(px(-FACT_BUTTON_PADDING))
-    } else {
-        icon_button(
-            "resource-detail-tag-trigger",
-            ADD_TAG_LABEL,
-            IconName::Plus,
-            cx,
-        )
-    }
-    .xsmall();
+    let trigger = quiet_chip_button("resource-detail-tag-trigger", cx)
+        .icon(IconName::Plus)
+        .accessibility_label(ADD_TAG_LABEL)
+        .map(|trigger| {
+            if tags.is_empty() {
+                trigger.label(ADD_TAG_PROMPT)
+            } else {
+                trigger.px_0().w(px(CHIP_HEIGHT)).tooltip(ADD_TAG_LABEL)
+            }
+        });
     let open_view = view.clone();
     let toggle_view = view.clone();
     let add_view = view.clone();
     let resource_id = picker.resource_id;
     let library_tags = picker.library_tags;
     let input = picker.input;
-    let add_tag_popover = Popover::new("resource-detail-tag-popover")
+    Popover::new("resource-detail-tag-popover")
         .open(picker.open)
         .anchor(gpui::Anchor::TopLeft)
         .on_open_change(move |open, window, cx| {
@@ -702,75 +946,19 @@ fn tags_row(
                 on_add_typed,
                 cx,
             )
-        });
-    fact_row(
-        "resource-tags-fact-value",
-        TAGS,
-        labels,
-        h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .children(tags.iter().enumerate().map(|(index, tag)| {
-                tag_button(("resource-tag", index))
-                    .label(domain::trust::visible_text(tag))
-                    .accessibility_label(open_tag_label(tag))
-                    .on_click(emit_on_click(
-                        view.clone(),
-                        ResourceDetailEvent::ShowTag(index),
-                    ))
-            }))
-            .child(add_tag_popover),
-    )
+        })
 }
 
-/// The Versions row. With one version: "1 version, added Jan 1 ›" (or "1 version and 1 saved
-/// copy, added Dec 7 ›" when pre-sync harness backups exist on the current head), one quiet
-/// button that opens Version history; its tooltip says so. With two or more: the picker,
-/// "Version 4 ⌄", whose menu lists the published versions.
-fn versions_row(
-    versions: Option<String>,
-    picker: Option<VersionPickerFact>,
-    labels: Pixels,
+/// The version in use, "Version 4 ⌄", whose menu is read when it opens.
+fn version_chip(
+    fact: VersionPickerFact,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
-    if let Some(picker) = picker {
-        return fact_row(
-            "resource-versions-fact-value",
-            "Versions",
-            labels,
-            version_picker_trigger(picker, view),
-        );
-    }
-    let control = versions.map_or_else(
-        || versions_placeholder(cx),
-        |versions| {
-            quiet_open_button("resource-versions-fact", versions, cx)
-                .tooltip(VERSION_HISTORY_LABEL)
-                .xsmall()
-                .ml(px(-FACT_BUTTON_PADDING))
-                .min_w_0()
-                .on_click(emit_on_click(
-                    view.clone(),
-                    ResourceDetailEvent::ShowVersionHistory,
-                ))
-                .into_any_element()
-        },
-    );
-    fact_row("resource-versions-fact-value", "Versions", labels, control)
-}
-
-/// The Versions picker: a button naming the version shown, whose menu is read when it opens.
-fn version_picker_trigger(
-    fact: VersionPickerFact,
-    view: &WeakEntity<ResourceDetailView>,
-) -> AnyElement {
     let VersionPickerFact { label, picker } = fact;
     let menu_view = view.clone();
     let opened = view.clone();
-    app_button("resource-versions-fact", ButtonRole::Neutral)
-        .xsmall()
+    quiet_chip_button("resource-versions-fact", cx)
         .label(label.clone())
         .child(Icon::new(IconName::ChevronDown).xsmall())
         .accessibility_label(trigger_accessible_name(&label))
@@ -792,7 +980,6 @@ fn version_picker_trigger(
                 let _ = opened.update(cx, |_, cx| cx.emit(ResourceDetailEvent::OpenVersionMenu));
             }
         })
-        .into_any_element()
 }
 
 /// The Versions menu: the published versions, newest first, the one in use checked; or the
@@ -858,32 +1045,12 @@ fn see_changes_button(view: WeakEntity<ResourceDetailView>, cx: &App) -> impl In
     .on_click(emit_on_click(view, ResourceDetailEvent::SeeWaitingUpdate))
 }
 
-/// Stands in for the Versions button while the count is read: a muted bar in a box as tall as
-/// the button, so the strip keeps its height. It is not a control and says
-/// nothing, since there is nothing yet to open or announce.
-fn versions_placeholder(cx: &App) -> AnyElement {
-    h_flex()
-        .h(px(CONTROL_HEIGHT))
-        .items_center()
-        .child(
-            Skeleton::new()
-                .secondary()
-                .w(px(VERSIONS_PLACEHOLDER_WIDTH))
-                .h_3()
-                .rounded(cx.theme().radius),
-        )
-        .into_any_element()
-}
-
-/// About as wide as "2 versions, changed just now ›".
-const VERSIONS_PLACEHOLDER_WIDTH: f32 = 160.;
-
 const DAMAGED_TITLE: &str = "Files in your Library were changed or removed";
 const DAMAGED_BODY: &str =
     "You’re seeing the saved copy of the current version. Restore it to replace what changed.";
 const RESTORE_FILES: &str = "Restore files";
 
-/// The banner over the facts while the Resource's own files are damaged: what is shown instead,
+/// The banner under the facts while the Resource's own files are damaged: what is shown instead,
 /// and Restore files.
 pub(super) fn render_damaged_banner(view: &WeakEntity<ResourceDetailView>) -> AnyElement {
     Notice::new("resource-damaged-banner", DAMAGED_TITLE)
@@ -900,7 +1067,7 @@ pub(super) fn render_damaged_banner(view: &WeakEntity<ResourceDetailView>) -> An
         .into_any_element()
 }
 
-/// The banner over the facts when the source's updates wait (`follow_banner`): what happened in
+/// The banner under the facts when the source's updates wait (`follow_banner`): what happened in
 /// words, then Use update (the page's primary) and Resume updates as the state offers them.
 pub(super) fn render_follow_banner(
     banner: FollowBanner,
@@ -944,7 +1111,7 @@ pub(super) fn render_follow_banner(
         .into_any_element()
 }
 
-/// The banner over the facts while the skill's update waits on its eval check: a spinner
+/// The banner under the facts while the skill's update waits on its eval check: a spinner
 /// while the check runs, what it runs or found, then its buttons (See cases, Run check again,
 /// Use the update anyway) as the state offers them.
 pub(super) fn render_update_check_banner(
@@ -985,7 +1152,7 @@ pub(super) fn render_update_check_banner(
         .into_any_element()
 }
 
-/// The banner over the facts while the Resource waits for a yes on more tools: who asks for
+/// The banner under the facts while the Resource waits for a yes on more tools: who asks for
 /// what, the tools, a line saying what already happened, then Don't allow and Allow.
 pub(super) fn render_request_banner(
     banner: crate::routes::library::request_presenters::RequestBanner,
@@ -1085,52 +1252,6 @@ pub(super) fn render_request_banner(
         .into_any_element()
 }
 
-/// The Harnesses row's accessible label for a Resource no AI harness has.
-const INSTALLED_NOWHERE: &str = "Not installed in any AI harness";
-
-/// The Type row: the Resource's kind (`Skill`, `Agent`, `Command`, `Instruction`).
-fn type_row(kind: ResourceKind, labels: Pixels, cx: &App) -> impl IntoElement {
-    let label = kind_label(kind);
-    fact_row(
-        "resource-type-fact-value",
-        "Type",
-        labels,
-        div()
-            .id("resource-type-fact")
-            .test_support()
-            .role(Role::Label)
-            .aria_label(label)
-            .text_color(cx.theme().foreground)
-            .child(label),
-    )
-}
-
-enum HarnessesDisplay {
-    Present {
-        harnesses: Arc<[HarnessId]>,
-        /// Turned off in Kitling, yet they load a copy another harness's folder holds.
-        turned_off: Vec<HarnessId>,
-    },
-    InstalledNowhere {
-        set_up: Option<(
-            WeakEntity<ResourceDetailView>,
-            (&'static str, ResourceDetailEvent),
-        )>,
-    },
-    None,
-}
-
-impl HarnessesDisplay {
-    fn present(harnesses: &[HarnessId], cx: &App) -> Self {
-        let turned_on = desktop_app::preference_writer::turned_on_harnesses(cx);
-        let (on, off) = split_turned_off(harnesses, &turned_on);
-        Self::Present {
-            harnesses: on.into(),
-            turned_off: off,
-        }
-    }
-}
-
 /// The harnesses the person turned on, and the others. With none of them on (before Setup, or a
 /// project's own), no harness is singled out.
 fn split_turned_off(
@@ -1144,19 +1265,7 @@ fn split_turned_off(
     if on.is_empty() { (off, on) } else { (on, off) }
 }
 
-fn turned_off_line(turned_off: &[HarnessId]) -> String {
-    let names = turned_off
-        .iter()
-        .map(|harness| runtime::harness_catalog::display_name(*harness))
-        .collect::<Vec<_>>();
-    format!(
-        "{} {} it too, though off in Kitling",
-        crate::presenters::join_names(&names),
-        if names.len() == 1 { "loads" } else { "load" }
-    )
-}
-
-/// The installed-nowhere line's way on: before Setup is confirmed, Finish setup opens Setup;
+/// The not-delivered chip's way on: before Setup is confirmed, Finish setup opens Setup;
 /// after it, Choose harnesses opens Settings' Harnesses page.
 pub(crate) const fn set_up_action(stage: SetupStage) -> (&'static str, ResourceDetailEvent) {
     match stage {
@@ -1167,66 +1276,14 @@ pub(crate) const fn set_up_action(stage: SetupStage) -> (&'static str, ResourceD
     }
 }
 
-/// The Harnesses row: an overlapping stack of harness brand marks when installed, or "None"
-/// (with Finish setup or Choose harnesses when the detail pane owns the empty-harness recovery
-/// action).
-fn harnesses_row(display: HarnessesDisplay, labels: Pixels, cx: &App) -> impl IntoElement {
-    let value = match display {
-        HarnessesDisplay::Present {
-            harnesses,
-            turned_off,
-        } => h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_2()
-            .child(HarnessAvatarStack::new(
-                "resource-harnesses-stack",
-                harnesses,
-            ))
-            .when(!turned_off.is_empty(), |this| {
-                this.child(muted_line(
-                    "resource-harnesses-turned-off",
-                    turned_off_line(&turned_off),
-                    cx,
-                ))
-            })
-            .into_any_element(),
-        HarnessesDisplay::InstalledNowhere { set_up } => h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .id("resource-installed-in-none")
-                    .test_support()
-                    .role(Role::Label)
-                    // Named by what it shows (WCAG 2.5.3); the description says what it means.
-                    .aria_label("None")
-                    .aria_description(INSTALLED_NOWHERE)
-                    .child("None"),
-            )
-            .when_some(set_up, |this, (view, (label, event))| {
-                this.child(
-                    app_button("resource-set-up-harnesses", ButtonRole::Neutral)
-                        .label(label)
-                        .xsmall()
-                        .on_click(emit_on_click(view, event)),
-                )
-            })
-            .into_any_element(),
-        HarnessesDisplay::None => div()
-            .id("resource-harnesses-none")
-            .test_support()
-            .role(Role::Label)
-            .aria_label("None")
-            .child("None")
-            .into_any_element(),
-    };
-    fact_row("resource-harnesses-fact-value", "Harnesses", labels, value)
+/// Whether a source line asks something of the user or says what went wrong, so it takes a row
+/// of its own rather than a chip.
+const fn needs_user(line: &SourceLine) -> bool {
+    line.flagged || line.action.is_some() || line.failure.is_some() || line.note.is_some()
 }
 
-/// The source line: "acme/skills" with Up to date on its tooltip, "acme/skills:
-/// Update available" with Update as the page's primary, "⚑ acme/skills: Unavailable" with Try
+/// The source line: "acme/skills" with Up to date on its tooltip, "acme/skills: Update
+/// available ›", which opens Settings → Sources, "⚑ acme/skills: Unavailable" with Try
 /// again, "⚑ …: Folder moved" with Change source folder, "…: Offline, checked 2h ago", or "…:
 /// Checking".
 #[expect(
@@ -1239,7 +1296,7 @@ fn source_status_line(
     cx: &App,
 ) -> impl IntoElement {
     // A busy Open marketplace shows on its button; any other busy line is a check.
-    let opening = line.busy && line.action == Some(SourceAction::OpenMarketplace);
+    let opening = line.busy && line.action.is_some_and(SourceAction::opens_marketplace);
     // Add or Skip on new skills shows on its buttons too.
     let answering = line.busy && line.action == Some(SourceAction::AddNewMembers);
     let status = line.status.clone();
@@ -1262,6 +1319,8 @@ fn source_status_line(
         line.text
     };
     let up_to_date_tooltip = SharedString::from(status.clone());
+    // An update is the whole source's, so it is taken where the source is listed.
+    let opens_sources = line.action == Some(SourceAction::Update);
     let row = h_flex()
         .id("resource-source-line")
         .test_support()
@@ -1277,7 +1336,17 @@ fn source_status_line(
                 gpui_component::spinner::Spinner::new().xsmall(),
             ))
         })
-        .child(
+        .child(if opens_sources {
+            let view = view.clone();
+            quiet_open_button("resource-source-line-action", shown.clone(), cx)
+                .xsmall()
+                .ml_neg_1()
+                .accessibility_label(format!("{shown}, opens Sources"))
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |_, cx| cx.emit(ResourceDetailEvent::ShowSources));
+                })
+                .into_any_element()
+        } else {
             div()
                 .id("resource-source-name")
                 .min_w_0()
@@ -1290,9 +1359,10 @@ fn source_status_line(
                 .when(line.flagged, |this| {
                     this.font_medium().text_color(cx.theme().warning)
                 })
-                .child(shown),
-        )
-        .when_some(line.action, |this, action| {
+                .child(shown)
+                .into_any_element()
+        })
+        .when_some(line.action.filter(|_| !opens_sources), |this, action| {
             if action == SourceAction::AddNewMembers {
                 return this.children(
                     [Some(action), line.secondary]
@@ -1329,16 +1399,8 @@ fn source_status_line(
                         }),
                 );
             }
-            let button = if action == SourceAction::Update {
-                desktop_ui::primitives::button::button(
-                    "resource-source-line-action",
-                    desktop_ui::primitives::button::ButtonRole::Primary,
-                )
-            } else {
-                app_button("resource-source-line-action", ButtonRole::Neutral)
-            };
             this.child(
-                button
+                app_button("resource-source-line-action", ButtonRole::Neutral)
                     .label(if opening {
                         crate::routes::discover::sources::source_presenters::OPENING_MARKETPLACE
                     } else {
@@ -1348,12 +1410,14 @@ fn source_status_line(
                     .loading(opening)
                     .on_click(move |_, _, cx| {
                         let event = match action {
-                            SourceAction::Update => ResourceDetailEvent::UpdateSource,
+                            SourceAction::Update => ResourceDetailEvent::ShowSources,
                             SourceAction::TryAgain => ResourceDetailEvent::CheckForUpdates,
                             SourceAction::ChangeSourceFolder => {
                                 ResourceDetailEvent::ChangeSourceFolder
                             }
-                            SourceAction::OpenMarketplace => ResourceDetailEvent::OpenMarketplace,
+                            SourceAction::OpenMarketplace | SourceAction::SeeCurrentPlugins => {
+                                ResourceDetailEvent::OpenMarketplace
+                            }
                             SourceAction::AddNewMembers => ResourceDetailEvent::AddNewMembers,
                             SourceAction::SkipNewMembers => ResourceDetailEvent::SkipNewMembers,
                         };
@@ -1393,18 +1457,16 @@ fn source_status_line(
 }
 
 /// The Permissions row:
-/// - `AsksBeforeRunning`: "Asks before running" with Allow, a quiet button like the Versions
-///   row's;
-/// - `Unreadable`: warning icon + "Can't be read, so not sent until allowed" + neutral Allow
-///   button.
+/// - `AsksBeforeRunning`: "Asks before running tools" with a quiet Allow;
+/// - `Unreadable`: a warning strip, "Tool permissions can't be read, so not sent until
+///   allowed", with a neutral Allow.
 fn permissions_row(
     state: PermissionsFact,
-    labels: Pixels,
     view: WeakEntity<ResourceDetailView>,
     cx: &App,
-) -> impl IntoElement {
+) -> AnyElement {
     let text = state.text();
-    let value = match state {
+    match state {
         PermissionsFact::AsksBeforeRunning => h_flex()
             .id("resource-declined-permissions")
             .test_support()
@@ -1422,35 +1484,12 @@ fn permissions_row(
                     .on_click(emit_on_click(view, ResourceDetailEvent::AllowPermissions)),
             )
             .into_any_element(),
-        PermissionsFact::Unreadable => h_flex()
+        PermissionsFact::Unreadable => warning_strip(h_flex(), cx)
             .id("resource-declined-permissions")
             .test_support()
             .role(Role::Status)
             .aria_label(text)
-            .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .items_start()
-                    .gap_1p5()
-                    .child(
-                        Icon::new(IconName::TriangleAlert)
-                            .size_3()
-                            .flex_none()
-                            .mt(px(3.))
-                            .text_color(cx.theme().warning),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .font_medium()
-                            .text_color(cx.theme().foreground)
-                            .child(text),
-                    ),
-            )
+            .child(warning_words(text, cx))
             .child(
                 app_button("resource-declined-permissions-allow", ButtonRole::Neutral)
                     .label(ALLOW_PERMISSIONS)
@@ -1459,17 +1498,10 @@ fn permissions_row(
                     .on_click(emit_on_click(view, ResourceDetailEvent::AllowPermissions)),
             )
             .into_any_element(),
-    };
-    fact_row(
-        "resource-permissions-fact-value",
-        PERMISSIONS,
-        labels,
-        value,
-    )
+    }
 }
 
-/// The Permissions row's label, its button, and the button's accessible name.
-const PERMISSIONS: &str = "Permissions";
+/// The Permissions row's button, and its accessible name.
 const ALLOW_PERMISSIONS: &str = "Allow";
 pub(crate) const ALLOW_PERMISSIONS_LABEL: &str = "Allow its tool permissions";
 
@@ -1547,6 +1579,8 @@ pub(super) struct TakenCopies {
     pub(super) lines: Arc<[TakenCopyLine]>,
     /// The Targets the lines name, whose copies the attention count leaves out.
     pub(super) targets: Arc<[String]>,
+    /// The harnesses of those Targets, which the harnesses popover marks as not synced.
+    pub(super) harnesses: Arc<[HarnessId]>,
 }
 
 /// One residual "Not synced: …" copy line, and why Kitling could not update it when it tried.
@@ -1573,35 +1607,19 @@ fn taken_copy_line(
     cx: &App,
 ) -> AnyElement {
     let text = div().min_w_0().child(line.text.clone());
-    h_flex()
+    let words = match line.reason.clone() {
+        Some(reason) => text
+            .id(("resource-taken-copy-reason", index))
+            .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+            .into_any_element(),
+        None => text.into_any_element(),
+    };
+    warning_strip(h_flex(), cx)
         .id(("resource-taken-copy", index))
         .test_support()
         .role(Role::Group)
         .aria_label(line.text.clone())
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .child(
-            h_flex()
-                .min_w_0()
-                .items_start()
-                .gap_1p5()
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size_3()
-                        .flex_none()
-                        .mt(px(3.))
-                        .text_color(cx.theme().warning),
-                )
-                .map(|this| match line.reason.clone() {
-                    Some(reason) => {
-                        this.child(text.id(("resource-taken-copy-reason", index)).tooltip(
-                            move |window, cx| Tooltip::new(reason.clone()).build(window, cx),
-                        ))
-                    }
-                    None => this.child(text),
-                }),
-        )
+        .child(warning_words(words, cx))
         .children(taken_copy_actions(index, line.kind, view))
         .into_any_element()
 }
@@ -1894,20 +1912,20 @@ fn exception_line(
 ) -> impl IntoElement {
     let (text, action) = delivery_exception_copy(exception);
     let changed_outside = matches!(exception, DeliveryException::ChangedOutside { .. });
-    h_flex()
-        .id("resource-delivery-exception")
+    let row = if changed_outside {
+        h_flex().items_center().gap_2()
+    } else {
+        warning_strip(h_flex(), cx)
+    };
+    row.id("resource-delivery-exception")
         .test_support()
         .role(Role::Status)
         .aria_label(text.clone())
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .when(!changed_outside, |this| {
-                    this.font_medium().text_color(cx.theme().warning)
-                })
-                .child(text),
-        )
+        .child(if changed_outside {
+            div().child(text).into_any_element()
+        } else {
+            warning_words(text, cx).into_any_element()
+        })
         .when_some(action, |this, action| {
             this.child(
                 app_button("resource-delivery-exception-action", ButtonRole::Neutral)
@@ -1924,7 +1942,8 @@ fn exception_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{split_turned_off, turned_off_line};
+    use super::{HarnessRow, harness_rows, split_turned_off};
+    use crate::routes::resources::run_with::{RUN_WITH, RunWith, RunWithLine};
 
     /// A turned-off harness that reads the shared folder does load the skill: it is named, apart from
     /// the ones the person turned on.
@@ -1937,13 +1956,54 @@ mod tests {
             (vec![Codex], vec![Cursor, Gemini])
         );
         assert_eq!(
-            turned_off_line(&[Cursor, Gemini]),
-            "Cursor and Gemini CLI load it too, though off in Kitling"
-        );
-        assert_eq!(
             split_turned_off(&[Codex, Cursor], &[]),
             (vec![Codex, Cursor], Vec::new()),
             "before Setup none is singled out"
+        );
+    }
+
+    /// Each harness has its own command to copy, one row per place it has a copy in; one that
+    /// only its model starts, or that is turned off, is still listed.
+    #[test]
+    fn the_harnesses_list_gives_each_harness_its_own_command() {
+        use domain::harness::HarnessId::{Amp, ClaudeCode, Codex, Cursor};
+
+        let line = |text: &'static str, place: Option<&'static str>, harnesses: &[_]| RunWithLine {
+            text: text.into(),
+            place: place.map(Into::into),
+            harnesses: harnesses.to_vec(),
+        };
+        let run = RunWith {
+            label: RUN_WITH,
+            lines: vec![
+                line("/deploy", None, &[ClaudeCode, Cursor]),
+                line("$deploy", None, &[Codex]),
+                line("$deploy", Some("in ember"), &[Codex]),
+            ],
+            hint: None,
+        };
+        let row = |harness, note: Option<&'static str>, command: Option<(usize, &'static str)>| {
+            HarnessRow {
+                harness,
+                note: note.map(Into::into),
+                command: command.map(|(index, text)| (index, text.into())),
+            }
+        };
+        assert_eq!(
+            harness_rows(
+                &[Amp, ClaudeCode, Codex],
+                &[Cursor],
+                Some(&run),
+                &[],
+                &[ClaudeCode]
+            ),
+            [
+                row(Amp, None, None),
+                row(ClaudeCode, Some("not synced"), Some((0, "/deploy"))),
+                row(Codex, None, Some((1, "$deploy"))),
+                row(Codex, Some("in ember"), Some((2, "$deploy"))),
+                row(Cursor, Some("off in Kitling"), Some((0, "/deploy"))),
+            ]
         );
     }
 }

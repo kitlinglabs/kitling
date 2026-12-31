@@ -554,7 +554,6 @@ impl KitlingDesktop {
     ) {
         self.enter_route(Route::Project, window, cx, |this, window, cx| {
             this.resource_route.update(cx, |route, cx| {
-                route.show_tag_page(None, cx);
                 route.select_workspace(WorkspaceSelection::Project(project_id), cx);
                 // A Project opens on every kind it adds; its tabs narrow it.
                 route.set_kind_filter(KindFilter::All, cx);
@@ -563,24 +562,8 @@ impl KitlingDesktop {
         });
     }
 
-    /// A tag's page, on the single-kind page already showing (or Skills): tags are the Library's,
-    /// not a Project's.
-    pub(crate) fn show_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
-        let route = Some(self.route(cx))
-            .filter(|route| page_kind(*route).is_some())
-            .unwrap_or(Route::Skills);
-        self.enter_route(route, window, cx, |this, window, cx| {
-            this.resource_route.update(cx, |route, cx| {
-                route.select_workspace(WorkspaceSelection::GlobalVault, cx);
-                route.show_tag_page(Some(tag), cx);
-            });
-            this.focus_library_collection(window, cx);
-        });
-    }
-
     fn show_whole_library(&self, cx: &mut Context<Self>) {
         self.resource_route.update(cx, |route, cx| {
-            route.show_tag_page(None, cx);
             route.select_workspace(WorkspaceSelection::GlobalVault, cx);
         });
     }
@@ -939,7 +922,7 @@ impl KitlingDesktop {
                 // A source's members are the user's Library, not a Project's.
                 route.select_workspace(WorkspaceSelection::GlobalVault, cx);
                 route.clear_filters(window, cx);
-                route.set_tag_filter(None, false, cx);
+                route.set_tag_filter(None, cx);
                 route.set_source_filter(Some(filter), cx);
                 route.focus_collection(window, cx);
             });

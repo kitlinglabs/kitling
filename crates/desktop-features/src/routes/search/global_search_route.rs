@@ -11,7 +11,6 @@ use crate::debounce::Debounced;
 use crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER;
 use crate::routes::library::library_route::RESOURCE_PAGE_SIZE;
 use crate::routes::query_observation::{Observed, observe};
-use crate::routes::resources::resource_presenters::resource_description_summary;
 use crate::routes::search::global_search_view::GlobalSearchView;
 use crate::shell::navigation::{SettingsPage, route_label};
 use desktop_app::library_queries::{CollectionPage, LibraryQueryKey, LibraryQueryStore};
@@ -61,7 +60,8 @@ pub enum GlobalSearchTarget {
 pub struct GlobalSearchEntry {
     pub target: GlobalSearchTarget,
     pub name: SharedString,
-    pub detail: SharedString,
+    /// What kind of thing it is: "Skill", "Prompt", "Settings".
+    pub detail: &'static str,
     pub kind: Option<domain::resource::ResourceKind>,
     pub off: bool,
 }
@@ -70,22 +70,16 @@ impl GlobalSearchEntry {
     fn new(
         target: GlobalSearchTarget,
         name: &str,
-        description: &str,
         kind: Option<domain::resource::ResourceKind>,
         off: bool,
     ) -> Self {
-        let description = resource_description_summary(description);
-        let detail = if description.is_empty() {
-            // Resources name their kind; prompt and context results have none.
-            SharedString::from(match (&target, kind) {
-                (_, Some(kind)) => kind_label(kind),
-                (GlobalSearchTarget::Context(_), None) => "Context",
-                (GlobalSearchTarget::Page(_), None) => "Page",
-                (GlobalSearchTarget::Settings(_), None) => "Settings",
-                (_, None) => "Prompt",
-            })
-        } else {
-            SharedString::from(description)
+        // Resources name their kind; prompt and context results have none.
+        let detail = match (&target, kind) {
+            (_, Some(kind)) => kind_label(kind),
+            (GlobalSearchTarget::Context(_), None) => "Context",
+            (GlobalSearchTarget::Page(_), None) => "Page",
+            (GlobalSearchTarget::Settings(_), None) => "Settings",
+            (_, None) => "Prompt",
         };
         Self {
             target,
@@ -588,7 +582,7 @@ impl GlobalSearchRoute {
         let mut found = PAGES
             .iter()
             .map(|route| (GlobalSearchTarget::Page(*route), route_label(*route), ""))
-            .chain(SettingsPage::all().map(|page| {
+            .chain(SettingsPage::ALL.into_iter().map(|page| {
                 (
                     GlobalSearchTarget::Settings(page),
                     page.label(),
@@ -599,7 +593,7 @@ impl GlobalSearchRoute {
                 let rank = name_match_rank(name, query);
                 let found =
                     rank < NO_NAME_MATCH || words.split(' ').any(|word| word.starts_with(query));
-                found.then(|| (rank, GlobalSearchEntry::new(target, name, "", None, false)))
+                found.then(|| (rank, GlobalSearchEntry::new(target, name, None, false)))
             })
             .collect::<Vec<_>>();
         found.sort_by_key(|(rank, _)| *rank);
@@ -624,7 +618,6 @@ impl GlobalSearchRoute {
                     GlobalSearchEntry::new(
                         GlobalSearchTarget::LibraryResource(entry.id.clone()),
                         &entry.name,
-                        &entry.description,
                         Some(entry.kind),
                         entry.off,
                     )
@@ -640,7 +633,6 @@ impl GlobalSearchRoute {
                     GlobalSearchEntry::new(
                         GlobalSearchTarget::Prompt(entry.id.clone()),
                         &entry.name,
-                        &entry.description,
                         None,
                         false,
                     )
@@ -656,7 +648,6 @@ impl GlobalSearchRoute {
                     GlobalSearchEntry::new(
                         GlobalSearchTarget::Context(entry.id.clone()),
                         &entry.title,
-                        &entry.description,
                         None,
                         false,
                     )

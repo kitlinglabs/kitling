@@ -16,7 +16,7 @@ use crate::routes::discover::install::harness_plugins::HarnessPlugins;
 use crate::routes::discover::sources::add_from_git::ADD_TITLE;
 use crate::routes::discover::sources::source_presenters::{
     CHECK_NOW, OPENING_MARKETPLACE, PAUSE_UPDATES, RESUME_UPDATES, SourceAction, SourceLine,
-    checked_ago, list_name, source_line,
+    UPDATING, checked_ago, list_name, source_line,
 };
 use crate::routes::discover::sources::source_presenters::{CHECKING, COULDNT_CHECK};
 use crate::routes::discover::sources::sources_controller::DiscoverFlow;
@@ -63,7 +63,6 @@ pub(crate) const NO_SOURCES: &str = "No sources yet";
 pub(crate) const COULDNT_READ: &str = "Couldn't read sources";
 pub(crate) const LOADING_SOURCES: &str = "Loading sources";
 pub(crate) const REMOVE: &str = "Remove";
-pub(crate) const REMOVE_ELLIPSIS: &str = "Remove…";
 pub(crate) const STOP_MEMBER_DETAIL: &str = "Only this skill stops updating.";
 const KEPT_AS_YOURS: &str = "Kept as yours";
 
@@ -121,7 +120,7 @@ pub(crate) fn remove_title(name: &str) -> String {
     format!("Remove {}?", visible_text(name))
 }
 
-/// Remove… on a marketplace: "Remove acme/team-plugins and its 3 plugins?".
+/// Remove on a marketplace: "Remove acme/team-plugins and its 3 plugins?".
 pub(crate) fn remove_marketplace_title(name: &str, plugins: usize) -> String {
     let plugins = if plugins == 1 {
         "its plugin".to_owned()
@@ -247,10 +246,8 @@ fn kind_counts(kinds: impl IntoIterator<Item = ResourceKind>) -> Vec<(usize, Str
 
 pub(crate) fn row_fix(line: &SourceLine) -> Option<SourceAction> {
     line.action.filter(|action| {
-        matches!(
-            action,
-            SourceAction::TryAgain | SourceAction::OpenMarketplace
-        )
+        action.opens_marketplace()
+            || matches!(action, SourceAction::Update | SourceAction::TryAgain)
     })
 }
 
@@ -258,7 +255,8 @@ pub(crate) fn row_fix(line: &SourceLine) -> Option<SourceAction> {
 /// button keeps its label, so the row never changes width.
 pub(crate) const fn row_fix_busy_label(action: SourceAction) -> &'static str {
     match action {
-        SourceAction::OpenMarketplace => OPENING_MARKETPLACE,
+        SourceAction::OpenMarketplace | SourceAction::SeeCurrentPlugins => OPENING_MARKETPLACE,
+        SourceAction::Update => UPDATING,
         action => action.label(),
     }
 }
@@ -272,7 +270,7 @@ pub(crate) const fn source_menu_items(paused: bool) -> [&'static str; 3] {
         } else {
             PAUSE_UPDATES
         },
-        REMOVE_ELLIPSIS,
+        REMOVE,
     ]
 }
 
@@ -460,15 +458,21 @@ impl SourcesSettingsView {
         let name = list_name(&status.source.kind);
         app_button(("source-row-fix", index), ButtonRole::Neutral)
             .label(fix.label())
-            .accessibility_label(format!("{} {}", fix.label(), visible_text(&name)))
-            // A check shows its own spinner on the row; Open marketplace shows it here.
-            .loading(busy && fix == SourceAction::OpenMarketplace)
+            .accessibility_label(if fix == SourceAction::SeeCurrentPlugins {
+                format!("{}, {}", visible_text(&name), fix.label())
+            } else {
+                format!("{} {}", fix.label(), visible_text(&name))
+            })
+            // A check and an update show their own spinner on the row; Open marketplace shows
+            // it here.
+            .loading(busy && fix.opens_marketplace())
             .disabled(busy)
             .on_click(move |_, window, cx| {
                 discover.update(cx, |flow, cx| match fix {
-                    SourceAction::OpenMarketplace => {
+                    fix if fix.opens_marketplace() => {
                         flow.open_source_marketplace(&source_id, window, cx);
                     }
+                    SourceAction::Update => flow.update_source(&source_id, cx),
                     _ => flow.check_sources(Some(source_id.clone()), cx),
                 });
             })
@@ -625,23 +629,21 @@ impl SourcesSettingsView {
                 let line = source_line(&status.source.kind, &sources.condition_of(status), now);
                 let checking = sources.shows_checking(&status.source.id);
                 let opening = sources.is_opening_marketplace(&status.source.id);
+                let updating = sources.is_updating(&status.source.id);
                 let text = settings_row_text(&line);
                 let identity: SharedString = visible_text(&status.identity).into();
                 let menu = self.source_menu(index, status, cx);
                 let fix = row_fix(&line);
-                let busy = if opening {
+                let busy = if opening || (updating && fix == Some(SourceAction::Update)) {
                     fix.map(row_fix_busy_label)
                 } else {
                     checking.then_some(CHECKING)
                 };
-                let fix = fix.map(|fix| self.fix_button(index, status, fix, opening || checking));
+                let fix = fix.map(|fix| {
+                    self.fix_button(index, status, fix, opening || checking || updating)
+                });
                 let new_members = (line.action == Some(SourceAction::AddNewMembers)).then(|| {
-                    self.new_members_buttons(
-                        index,
-                        status,
-                        &line.status,
-                        sources.is_updating(&status.source.id) || checking,
-                    )
+                    self.new_members_buttons(index, status, &line.status, updating || checking)
                 });
                 let failed = sources.action_failed_for(&status.source.id);
                 let plugin_lines = self.plugin_lines(index, status, cx);
@@ -720,12 +722,12 @@ fn github_menu(
             let choose = session.clone();
             let disconnect = session.clone();
             menu.item(
-                PopupMenuItem::new(format!("{CHOOSE_ORGANIZATIONS}…")).on_click(move |_, _, cx| {
+                PopupMenuItem::new(CHOOSE_ORGANIZATIONS).on_click(move |_, _, cx| {
                     perform(GitHubAction::ChooseOrganizations, &choose, cx);
                 }),
             )
             .item(
-                PopupMenuItem::new(format!("{DISCONNECT}…")).on_click(move |_, window, cx| {
+                PopupMenuItem::new(DISCONNECT).on_click(move |_, window, cx| {
                     confirm_disconnect(&disconnect, window, cx);
                 }),
             )
@@ -1023,9 +1025,16 @@ mod tests {
             row_fix_busy_label(SourceAction::OpenMarketplace),
             OPENING_MARKETPLACE
         );
-        for condition in [SourceCondition::UpToDate, SourceCondition::UpdateAvailable] {
-            assert_eq!(row_fix(&source_line(&plugin, &condition, 0)), None);
-        }
+        assert_eq!(
+            row_fix(&source_line(&plugin, &SourceCondition::UpToDate, 0)),
+            None
+        );
+        assert_eq!(
+            row_fix(&source_line(&plugin, &SourceCondition::UpdateAvailable, 0)),
+            Some(SourceAction::Update),
+            "Settings is where a source is updated"
+        );
+        assert_eq!(row_fix_busy_label(SourceAction::Update), "Updating");
         for condition in [
             SourceCondition::Unavailable,
             SourceCondition::Offline { checked_at_ms: 0 },
@@ -1039,14 +1048,8 @@ mod tests {
         for paused in [false, true] {
             assert!(!source_menu_items(paused).contains(&OPEN_MARKETPLACE));
         }
-        assert_eq!(
-            source_menu_items(false),
-            [CHECK_NOW, PAUSE_UPDATES, REMOVE_ELLIPSIS]
-        );
-        assert_eq!(
-            source_menu_items(true),
-            [CHECK_NOW, RESUME_UPDATES, REMOVE_ELLIPSIS]
-        );
+        assert_eq!(source_menu_items(false), [CHECK_NOW, PAUSE_UPDATES, REMOVE]);
+        assert_eq!(source_menu_items(true), [CHECK_NOW, RESUME_UPDATES, REMOVE]);
     }
 
     #[gpui::test]
@@ -1117,6 +1120,43 @@ mod tests {
                 "the row is named without its ⚑ mark, with its status"
             );
         });
+    }
+
+    #[gpui::test]
+    fn an_offered_update_is_taken_on_its_row_which_says_how_it_goes(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        use crate::routes::discover::sources::sources_state::tests::{check, pin, status};
+        cx.update(gpui_component::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let library = LibrarySessionController::unattached(window, cx);
+            SourcesSettingsView::new(library, WeakEntity::new_invalid(), cx)
+        });
+        let sources = view.read_with(cx, |view, _| view.sources.clone());
+        let mut offered = status(Some(check(Some(pin('b')), None)));
+        let changed = offered.members[0].resource_id.clone();
+        if let Some(check) = offered.last_check.as_mut() {
+            check.changed_members = vec![changed];
+        }
+        let source_id = offered.source.id.clone();
+        sources.update(cx, |sources, cx| sources.receive(Ok(vec![offered]), cx));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let update = desktop_ui::rendered_node(window, ("source-row-fix", 0_usize));
+            assert_eq!(update.label(), Some("Update acme/skills"));
+        });
+        let busy = ("source-row-busy", 0_usize);
+        assert!(!crate::test_harness::drawn(busy, cx));
+
+        assert!(sources.update(cx, |sources, cx| sources.begin_update(&source_id, cx)));
+        assert!(crate::test_harness::drawn(busy, cx), "Updating shows");
+
+        let failed = ("source-row-failed", 0_usize);
+        assert!(!crate::test_harness::drawn(failed, cx));
+        sources.update(cx, |sources, cx| {
+            sources.update_ended(source_id, true, cx);
+        });
+        assert!(!crate::test_harness::drawn(busy, cx));
+        assert!(crate::test_harness::drawn(failed, cx), "a failure is said");
     }
 
     #[gpui::test]

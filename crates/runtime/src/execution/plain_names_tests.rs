@@ -119,6 +119,27 @@ impl PlainHome {
         Ok(())
     }
 
+    /// Saves the one Skill with `content`, as the app's editor does, and delivers it.
+    fn edit_skill(&self, content: &str) -> TestResult {
+        let detail = self.detail(ResourceKind::Skill)?;
+        mutate(
+            &self.harness,
+            engine::mutations::LibraryMutation::UpdateResource {
+                input: domain::inputs::UpdateResourceInput {
+                    id: detail.resource.id.clone(),
+                    name: detail.resource.name.clone(),
+                    description: "Ships it.".into(),
+                    content: content.into(),
+                    tags: Vec::new(),
+                    invocation_policy: detail.resource.invocation_policy,
+                },
+                precondition: domain::lineage::Precondition::Head(detail.head_revision_id.clone()),
+            },
+        )?;
+        self.settle()?;
+        self.settle()
+    }
+
     fn snapshot(&self) -> TestResult<domain::library::LibrarySnapshot> {
         Ok(storage::library_store::LibraryStore::open(self.library())?
             .authoritative_metadata_snapshot()?)
@@ -430,6 +451,76 @@ fn a_harness_reading_two_folders_finds_one_skill_in_them() -> TestResult {
     for (harness, folders) in home.loads("deploy")? {
         assert_eq!(folders, std::slice::from_ref(&folder), "{harness:?}");
     }
+    Ok(())
+}
+
+/// The person, or another tool, linked Claude Code's folder to the shared one before Kitling:
+/// Claude Code loads the Skill, so nothing waits, and an edit in Kitling reaches it through the
+/// link.
+#[test]
+fn a_link_to_a_copy_kitling_found_delivers_the_skill_and_its_edits() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY)?;
+        std::fs::create_dir_all(home.join(".claude/skills"))?;
+        std::os::unix::fs::symlink(
+            "../../.agents/skills/deploy",
+            home.join(".claude/skills/deploy"),
+        )
+    })?;
+    let link = home.home.join(".claude/skills/deploy");
+    home.settle()?;
+    home.settle()?;
+    assert_eq!(
+        home.detail(ResourceKind::Skill)?.taken_copies,
+        [],
+        "nothing waits"
+    );
+
+    home.edit_skill(&DEPLOY.replace("Run the script.", "Run the new script."))?;
+
+    assert!(
+        std::fs::read_to_string(link.join("SKILL.md"))?.contains("Run the new script."),
+        "the edit didn't reach Claude Code"
+    );
+    assert_eq!(
+        std::fs::read_link(&link)?,
+        Path::new("../../.agents/skills/deploy"),
+        "the link stays"
+    );
+    assert_eq!(
+        home.detail(ResourceKind::Skill)?.taken_copies,
+        [],
+        "nor after an edit"
+    );
+    assert_eq!(home.snapshot()?.resources.len(), 1);
+    Ok(())
+}
+
+/// The folder is known only through the link, so Kitling never writes there: an edit that can't
+/// reach it is said.
+#[test]
+fn a_link_to_a_folder_outside_the_harnesses_is_still_named_and_never_written() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode], |home| {
+        write(&home.join("dev/deploy/SKILL.md"), DEPLOY)?;
+        std::fs::create_dir_all(home.join(".claude/skills"))?;
+        std::os::unix::fs::symlink(home.join("dev/deploy"), home.join(".claude/skills/deploy"))
+    })?;
+    home.settle()?;
+    home.edit_skill(&DEPLOY.replace("Run the script.", "Run the new script."))?;
+
+    assert_eq!(
+        std::fs::read_to_string(home.home.join("dev/deploy/SKILL.md"))?,
+        DEPLOY
+    );
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(
+        matches!(
+            detail.taken_copies.as_slice(),
+            [copy] if matches!(copy.reason, TakenCopyReason::LinkOutside { .. })
+        ),
+        "{:?}",
+        detail.taken_copies
+    );
     Ok(())
 }
 
@@ -1023,6 +1114,111 @@ fn a_plugins_copies_from_an_earlier_library_are_not_taken_in_again() -> TestResu
         ["agent reviewer", "command ship", "skill deploy"]
     );
     assert_eq!(contents(&home)?, delivered, "the copies there are kept");
+    Ok(())
+}
+
+/// A plugin's copy an earlier Library delivered, which this one tracks as the harnesses' own and
+/// has no receipt for: it holds the Library's version under its delivered name, not another one.
+#[test]
+fn a_plugins_copy_from_an_earlier_library_is_not_a_different_version() -> TestResult {
+    let enabled = [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor];
+    let mut home = PlainHome::new(&enabled, |home| {
+        bring_in_plugins(home, true)?;
+        write_deploy_plugin(home, "ops")
+    })?;
+    home.settle()?;
+    let copy = home.home.join(".agents/skills/ops-deploy");
+    let delivered = std::fs::read_to_string(copy.join("SKILL.md"))?;
+    assert!(delivered.contains("name: ops-deploy"), "{delivered}");
+    home.reopen(|_, snapshot| {
+        snapshot
+            .installation_receipts
+            .retain(|receipt| receipt.harness != HarnessId::Codex);
+        let path = copy.to_string_lossy().into_owned();
+        for resource in &mut snapshot.resources {
+            let sources = [HarnessId::Codex, HarnessId::Cursor]
+                .map(|harness| domain::resource::NativeSourceRef {
+                    id: format!("native:{harness:?}"),
+                    harness,
+                    scope: Scope::User,
+                    project_id: None,
+                    logical_path: path.clone(),
+                    real_path: path.clone(),
+                    format: domain::resource::RepresentationFormat::AgentSkill,
+                    adopted_digest: resource.bundle_digest.to_string(),
+                    delivered_bundle_digest: None,
+                    status: domain::resource::SourceStatus::InSync,
+                    ownership: domain::resource::SourceOwnership::Uncommitted,
+                    approved_digest: None,
+                    observed_digest: None,
+                })
+                .to_vec();
+            resource.replace_sources(sources)?;
+        }
+        Ok(())
+    })?;
+    let before = contents(&home)?;
+    home.settle()?;
+    home.settle()?;
+
+    assert_eq!(
+        home.name_taken_in(ResourceKind::Skill)?,
+        [] as [HarnessId; 0]
+    );
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
+    assert_eq!(
+        contents(&home)?,
+        before,
+        "the copy is taken over without writing a byte"
+    );
+    mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::UpdateResource {
+            input: domain::inputs::UpdateResourceInput {
+                id: detail.resource.id.clone(),
+                name: detail.resource.name.clone(),
+                description: "Ships it.".into(),
+                content: DEPLOY.replace("Run the script.", "Run the new script."),
+                tags: Vec::new(),
+                invocation_policy: detail.resource.invocation_policy,
+            },
+            precondition: domain::lineage::Precondition::Head(detail.head_revision_id.clone()),
+        },
+    )?;
+    home.settle()?;
+    home.settle()?;
+    assert_eq!(
+        std::fs::read_to_string(copy.join("SKILL.md"))?,
+        delivered.replace("Run the script.", "Run the new script."),
+        "a later edit arrives, still under the folder's name"
+    );
+    assert_eq!(
+        home.name_taken_in(ResourceKind::Skill)?,
+        [] as [HarnessId; 0]
+    );
+    assert_eq!(home.loads("deploy")?[&HarnessId::Codex].len(), 1);
+    Ok(())
+}
+
+/// The Library's version holds Finder's `.DS_Store`, and the harness's copy, from an earlier
+/// Library, does not.
+#[test]
+fn a_copy_without_the_librarys_leftovers_is_not_a_different_version() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)?;
+        write(&home.join(".claude/skills/deploy/.DS_Store"), "finder\n")?;
+        write(&home.join(".codex/skills/deploy/SKILL.md"), DEPLOY)
+    })?;
+    home.settle()?;
+    home.settle()?;
+    assert_eq!(home.snapshot()?.resources.len(), 1);
+    assert_eq!(
+        home.name_taken_in(ResourceKind::Skill)?,
+        [] as [HarnessId; 0]
+    );
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
     Ok(())
 }
 

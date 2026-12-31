@@ -1,30 +1,30 @@
-//! The detail pane's header: the Resource's kind and name (a field while Edit is on), the
-//! refresh and edit status, the actions menu, and the back or close control.
+//! The detail pane's title row: the Resource's name (a field while Edit is on) with its actions
+//! beside it, on the document canvas. It has no bar and no hairline of its own; compact, a back
+//! link names the list above it.
 
-use super::body::reader_column;
 use super::{ResourceDetailEvent, ResourceDetailView, emit_on_click};
 use crate::actions::SaveResource;
+use crate::features::document_canvas::{
+    CONTROL_GLYPH_INSET, back_link, canvas_header, canvas_title, canvas_title_row,
+    compact_canvas_header,
+};
 use crate::features::menu::{more_actions_button, view_item};
-use crate::features::resource_components::kind_tile as resource_kind_tile;
 use crate::features::retry::refresh_failed;
 use crate::routes::discover::sources::source_presenters::SHOW_SOURCE;
 use crate::routes::paged_query_collection::REFRESH_FAILED;
 use crate::routes::resources::resource_presenters::{SHOW_IN_FINDER, TURN_OFF};
+use crate::routes::resources::resource_route::detail_view::VERSION_HISTORY_LABEL;
 use desktop_app::resource_edit_session::{ResourceEditSession, ResourceEditStatus};
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
 };
-use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::hidden_heading::hidden_heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_PANEL_HEADER_HEIGHT};
 use domain::resource::ResourceKind;
-use gpui::{
-    AnyElement, App, Div, Entity, SharedString, Stateful, WeakEntity, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, Entity, SharedString, WeakEntity, Window, div, prelude::*, px};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, IconName, StyledExt as _, h_flex,
+    Disableable as _, IconName, StyledExt as _, h_flex,
     input::{Input, InputState},
     kbd::Kbd,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -39,11 +39,10 @@ pub(super) const ADD_EVAL: &str = "Add eval";
 pub(super) const EDIT_EVAL: &str = "Edit eval";
 
 /// What the actions menu offers for the shown Resource: its own actions, then those of the
-/// source it follows. Version history sits on the Versions row; a marketplace's Update it there
-/// on its own row.
+/// source it follows. A marketplace's Update it there sits on its own row.
 #[derive(Clone)]
 pub(super) struct DetailActions {
-    /// The Resource's kind, which Delete names ("Delete skill…").
+    /// The Resource's kind, which Delete names ("Delete skill").
     pub(super) kind: ResourceKind,
     /// Whether automatic invocation is allowed; `None` leaves the item out, because an
     /// Instruction has no invocation policy.
@@ -65,10 +64,10 @@ pub(super) struct DetailActions {
     pub(super) source: Option<SourceActions>,
 }
 
-/// More actions → "Delete skill…": it names what it deletes, and its sheet follows.
+/// More actions → "Delete skill": it names what it deletes, and its sheet follows.
 pub(super) fn delete_resource_label(kind: ResourceKind) -> String {
     format!(
-        "Delete {}…",
+        "Delete {}",
         crate::routes::discover::install::install_questions_presenters::kind_words(kind).0
     )
 }
@@ -144,8 +143,8 @@ pub(super) struct DetailHeader {
     /// More actions' focus, where a sheet opened from its menu returns focus when it closes.
     pub(super) more_actions_focus: gpui::FocusHandle,
     pub(super) window_drag: WindowDrag,
-    pub(super) compact: bool,
-    pub(super) kind: ResourceKind,
+    /// Compact, the list the back link returns to ("Skills").
+    pub(super) back_to: Option<SharedString>,
     pub(super) name: Entity<InputState>,
     pub(super) refreshing: bool,
     /// The latest read of the shown detail failed.
@@ -169,8 +168,7 @@ impl RenderOnce for DetailHeader {
                 &self.view,
                 &self.more_actions_focus,
                 cx,
-            ))
-            .into_any_element();
+            ));
         let editing = matches!(self.edit, EditState::Editing { .. });
         let identity = name(
             &self.name,
@@ -179,26 +177,26 @@ impl RenderOnce for DetailHeader {
             &self.window_drag,
             cx,
         );
-        let header = if self.compact {
-            compact_header(
-                self.kind,
-                identity,
-                load_status,
-                self.edit_status,
-                actions,
-                &self.view,
-                cx,
+        let status = h_flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .children(load_status)
+            .children(self.edit_status);
+        let header = match self.back_to {
+            Some(list) => compact_canvas_header(
+                "resource-detail",
+                back_link("back-to-library", list, cx)
+                    .on_click(emit_on_click(self.view, ResourceDetailEvent::Close)),
             )
-        } else {
-            wide_header(
-                self.kind,
-                identity,
-                load_status,
-                self.edit_status,
-                actions,
-                &self.view,
-                cx,
-            )
+            .child(
+                canvas_title_row("resource-detail-compact-identity")
+                    .child(identity)
+                    .child(status.child(actions.mr(px(-CONTROL_GLYPH_INSET)))),
+            ),
+            None => canvas_header("resource-detail-header")
+                .child(identity)
+                .child(status.child(actions.child(close_button(&self.view, cx)))),
         };
         // The header meets the window's top edge, so its background drags the window.
         self.window_drag
@@ -206,196 +204,7 @@ impl RenderOnce for DetailHeader {
     }
 }
 
-/// The compact details header: back to the library and the actions on the first line, then
-/// the kind tile and the name.
-fn compact_header(
-    kind: ResourceKind,
-    identity: AnyElement,
-    load_status: Option<AnyElement>,
-    edit_status: Option<AnyElement>,
-    actions: AnyElement,
-    view: &WeakEntity<ResourceDetailView>,
-    cx: &App,
-) -> AnyElement {
-    compact_panel_header(
-        "resource-detail",
-        icon_button(
-            "back-to-library",
-            "Back to Library",
-            IconName::ArrowLeft,
-            cx,
-        )
-        .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close))
-        .into_any_element(),
-        Some(
-            h_flex()
-                .items_center()
-                .gap_1()
-                .mr(px(-CONTROL_GLYPH_INSET))
-                .children(load_status)
-                .children(edit_status)
-                .child(actions)
-                .into_any_element(),
-        ),
-        kind,
-        identity,
-        cx,
-    )
-    .into_any_element()
-}
-
-/// The narrow panel's header, shared by the details and the views shown in their place
-/// (Version history): it stacks `back` (with `trailing` at the other end) above the kind tile
-/// and `title`, so the name keeps the full width. `prefix` names its parts.
-pub(super) fn compact_panel_header(
-    prefix: &'static str,
-    back: AnyElement,
-    trailing: Option<AnyElement>,
-    kind: ResourceKind,
-    title: AnyElement,
-    cx: &App,
-) -> Stateful<Div> {
-    let part = |name: &'static str| format!("{prefix}-{name}");
-    let navigation = part("compact-navigation");
-    let identity = part("compact-identity");
-    // The details' column, so the header's edges are the body's.
-    reader_column(true)
-        .id(SharedString::from(part("compact-header")))
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap_2()
-        .pt_3()
-        .pb_3()
-        .bg(cx.theme().sidebar)
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .child(
-            h_flex()
-                .id(SharedString::from(navigation.clone()))
-                .debug_selector(move || navigation)
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(back)
-                .children(trailing),
-        )
-        .child(
-            h_flex()
-                .id(SharedString::from(identity.clone()))
-                .debug_selector(move || identity)
-                .w_full()
-                .items_start()
-                .gap_3()
-                .child(resource_kind_tile(
-                    SharedString::from(part("compact-kind")),
-                    kind,
-                    false,
-                    cx,
-                ))
-                .child(title),
-        )
-}
-
-fn wide_header(
-    kind: ResourceKind,
-    identity: AnyElement,
-    load_status: Option<AnyElement>,
-    edit_status: Option<AnyElement>,
-    actions: AnyElement,
-    view: &WeakEntity<ResourceDetailView>,
-    cx: &App,
-) -> AnyElement {
-    panel_header(
-        "resource-detail-header",
-        resource_kind_tile("resource-detail-kind", kind, false, cx).into_any_element(),
-        identity,
-        cx,
-    )
-    .child(
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_3()
-            .children(load_status)
-            .children(edit_status)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(actions)
-                    .child(close_button(view, cx)),
-            ),
-    )
-    .into_any_element()
-}
-
-/// The panel's header row, shared by the details and the views shown in their place (Version
-/// history), so they keep one height, padding, and left edge: `leading` in the kind tile's
-/// slot, then `title`. The caller adds the controls on the right.
-pub(crate) fn panel_header(
-    id: &'static str,
-    leading: AnyElement,
-    title: AnyElement,
-    cx: &App,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .flex()
-        .flex_none()
-        .gap_3()
-        .px(px(PAGE_GUTTER))
-        .h(px(RESOURCE_PANEL_HEADER_HEIGHT))
-        .items_center()
-        .justify_between()
-        .bg(cx.theme().sidebar)
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .min_w_0()
-                .flex_1()
-                .child(
-                    // Same size as the kind tile, so the title starts on the same edge.
-                    div()
-                        .flex()
-                        .flex_none()
-                        .size_8()
-                        .items_center()
-                        .justify_center()
-                        .child(leading),
-                )
-                .child(title),
-        )
-}
-
-/// The panel's title: the Resource's name as a level 2 heading (the panel is a section of the
-/// Resources page), in the details' title style.
-pub(crate) fn panel_title(
-    id: &'static str,
-    text: SharedString,
-) -> gpui_base::ObservedElement<Stateful<Div>> {
-    heading(id, text, 2)
-        .debug_selector(move || id.to_owned())
-        .flex_1()
-        .w_full()
-        .min_w(px(0.))
-        .truncate()
-        .font_semibold()
-        .text_lg()
-}
-
-/// How far an icon button's glyph sits in from the button's edge. The last control moves out by
-/// this much, so its glyph, not its empty box, ends at the gutter.
-pub(crate) const CONTROL_GLYPH_INSET: f32 = 9.;
-
-/// Close details, at the right end of the panel's header.
+/// Close details, at the right end of the title row.
 pub(super) fn close_button(view: &WeakEntity<ResourceDetailView>, cx: &App) -> AnyElement {
     icon_button(
         "close-resource-details",
@@ -444,7 +253,7 @@ fn name(
     // stop the enclosing titlebar's `WindowDrag` from seeing presses across the stretched
     // heading; applying `window_drag` on the heading itself lets it arm before focus does.
     window_drag
-        .apply(panel_title("resource-name", name.read(cx).value()).track_focus(heading_focus))
+        .apply(canvas_title("resource-name", name.read(cx).value()).track_focus(heading_focus))
         .into_any_element()
 }
 
@@ -562,10 +371,15 @@ fn actions_menu(
                     desktop_app::editors::open_with(path, cx).label().into(),
                     ResourceDetailEvent::OpenInEditor,
                 ))
-                .item(PopupMenuItem::separator())
             } else {
                 menu
             };
+            let menu = menu
+                .item(emit(
+                    VERSION_HISTORY_LABEL.into(),
+                    ResourceDetailEvent::ShowVersionHistory,
+                ))
+                .item(PopupMenuItem::separator());
             let menu = if let Some(enabled) = model_invocation {
                 menu.item(
                     emit(

@@ -11,8 +11,8 @@ pub const RESOURCE_ROW_HEIGHT: f32 = 60.;
 pub const RESOURCE_COMPACT_ROW_HEIGHT: f32 = 36.;
 pub const RESOURCE_GRID_COLUMNS_U16: u16 = 3;
 pub const RESOURCE_GRID_COLUMNS: usize = RESOURCE_GRID_COLUMNS_U16 as usize;
-pub const RESOURCE_GRID_ROW_HEIGHT: f32 = 132.;
-pub const RESOURCE_GRID_CARD_HEIGHT: f32 = 116.;
+pub const RESOURCE_GRID_ROW_HEIGHT: f32 = 104.;
+pub const RESOURCE_GRID_CARD_HEIGHT: f32 = 88.;
 pub const WINDOW_TOOLBAR_HEIGHT: f32 = 44.;
 pub const RESOURCE_PANEL_HEADER_HEIGHT: f32 = WINDOW_TOOLBAR_HEIGHT;
 pub const RESOURCE_LIST_MIN_WIDTH: f32 = 180.;
@@ -30,7 +30,7 @@ pub const DARK_NATIVE_SCRIM_ALPHA: f32 = 0.34;
 /// [`DARK_NATIVE_SCRIM_ALPHA`] for the light appearance.
 pub const LIGHT_NATIVE_SCRIM_ALPHA: f32 = 0.20;
 
-pub const SIDEBAR_EXPANDED_WIDTH: f32 = 272.;
+pub const SIDEBAR_EXPANDED_WIDTH: f32 = 224.;
 pub const LIBRARY_COMPACT_WIDTH: f32 = 760.;
 /// Below this window width a full-page route (Evals, Setup) drops to its narrower layout.
 pub const PAGE_COMPACT_WIDTH: f32 = 860.;

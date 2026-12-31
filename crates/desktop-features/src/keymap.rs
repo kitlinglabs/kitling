@@ -221,16 +221,6 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             Some(crate::routes::discover::discover_view::DISCOVER_RESULTS_CONTEXT),
         ),
         KeyBinding::new(
-            "left",
-            SelectResourceLeft,
-            Some(crate::routes::discover::discover_view::DISCOVER_RESULTS_CONTEXT),
-        ),
-        KeyBinding::new(
-            "right",
-            SelectResourceRight,
-            Some(crate::routes::discover::discover_view::DISCOVER_RESULTS_CONTEXT),
-        ),
-        KeyBinding::new(
             "escape",
             crate::actions::LeaveVersionHistory,
             Some(VERSION_HISTORY_CONTEXT),

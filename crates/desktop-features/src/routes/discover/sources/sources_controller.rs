@@ -393,7 +393,7 @@ impl DiscoverFlow {
         .detach();
     }
 
-    /// Remove… on a marketplace's Discover page: every plugin source from it goes, and then
+    /// Remove on a marketplace's Discover page: every plugin source from it goes, and then
     /// Kitling stops following it. Asks first, as removing one source does: its skills stay without
     /// updates, or Delete them everywhere opens the Delete sheet (which offers to uninstall
     /// any plugin a harness still loads them from).

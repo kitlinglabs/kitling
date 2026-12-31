@@ -16,7 +16,7 @@ use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId, WidthClass};
 const FIXTURE_SKILLS: usize = 6;
 const FIXTURE_AGENTS: usize = 2;
 const FIXTURE_COMMANDS: usize = 2;
-const SORT_NAME: &str = "Sort by Name";
+const SORT_NAME: &str = "Sort: Name";
 
 fn row(name: &str) -> Query {
     Query::role(RoleName::Listitem).named(name)
@@ -57,7 +57,8 @@ fn project_of_one_kind() -> Result<Scenario, InvalidScenarioId> {
         "project-one-kind",
         Seed::Project { agents: 0 },
     )?
-    .expect(Expectation::Present(Query::id("page-header-count")))
+    .expect(Expectation::Present(Query::heading("storefront")))
+    .expect(Expectation::Present(Query::id("resource-result-summary")))
     .expect(Expectation::Count {
         query: Query::role(RoleName::Native(gpui::Role::Tab)),
         count: 0,
@@ -96,9 +97,25 @@ fn new_sheet_errors() -> Result<Scenario, InvalidScenarioId> {
     )
 }
 
-/// New opens the flat sheet with the four kinds as radios and Prompt and Context as buttons
-/// beside them (they hand over to their pages), tags and automatic loading behind one
-/// disclosure, and focuses Name.
+/// The kind menu lists the four kinds, then Prompt and Context, which hand over to their pages.
+fn new_sheet_kinds() -> Result<Scenario, InvalidScenarioId> {
+    let item =
+        |name: &'static str| Expectation::Present(Query::role(RoleName::Menuitem).named(name));
+    Ok(
+        Scenario::new(ScenarioRoute::Skills, "new-kinds", Seed::fixture())?
+            .act(Act::Click(Query::button("New")))
+            .act(Act::Click(Query::id("create-resource-kind")))
+            .expect(item("Skill"))
+            .expect(item("Agent"))
+            .expect(item("Command"))
+            .expect(item("Instruction"))
+            .expect(item("Prompt"))
+            .expect(item("Context")),
+    )
+}
+
+/// New opens the flat sheet headed by its kind's menu, with tags and automatic loading behind
+/// one disclosure, and focuses Name.
 fn new_sheet() -> Result<Scenario, InvalidScenarioId> {
     Ok(
         Scenario::new(ScenarioRoute::Skills, "new", Seed::fixture())?
@@ -106,12 +123,7 @@ fn new_sheet() -> Result<Scenario, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Dialog)).named("New resource"),
             ))
-            .expect(Expectation::Count {
-                query: Query::role(RoleName::Radio),
-                count: 4,
-            })
-            .expect(Expectation::Present(Query::button("New Prompt")))
-            .expect(Expectation::Present(Query::button("New Context")))
+            .expect(Expectation::Present(Query::button("Skill, Type")))
             .expect(Expectation::Present(Query::button(
                 "Options (tags & automatic loading)",
             )))
@@ -127,9 +139,9 @@ fn new_sheet() -> Result<Scenario, InvalidScenarioId> {
 fn empty() -> Result<Scenario, InvalidScenarioId> {
     Ok(
         Scenario::new(ScenarioRoute::Skills, "empty", Seed::EmptyLibrary)?
-            .expect(Expectation::Present(search_box()))
-            .expect(Expectation::Disabled(Query::button("Filter")))
-            .expect(Expectation::Disabled(Query::button(SORT_NAME)))
+            .expect(Expectation::Absent(search_box()))
+            .expect(Expectation::Absent(Query::button("Filter")))
+            .expect(Expectation::Absent(Query::button(SORT_NAME)))
             .expect(Expectation::Present(Query::heading(CHOOSE_YOUR_HARNESSES)))
             .expect(Expectation::Present(Query::id("resource-finish-setup")))
             .expect(Expectation::Present(Query::button("New skill")))
@@ -158,10 +170,11 @@ fn empty_library_only() -> Result<Scenario, InvalidScenarioId> {
     .expect(Expectation::Present(Query::button("Browse Discover"))))
 }
 
-/// The Setup toasts: a harness found after a confirmed Setup is offered the Library, and a skill
-/// created before Setup is confirmed says it reaches no harness yet.
+/// Where Setup is: a harness found after a confirmed Setup is offered the Library, and a skill
+/// created before Setup is confirmed says in its details that it reaches no harness yet.
 fn setup_toasts() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::shell::setup_toasts::{DELIVER, NOT_NOW, SAVED_TO_LIBRARY, found_title};
+    // The details say it, so no toast repeats it.
     Ok(vec![
         Scenario::new(
             ScenarioRoute::Skills,
@@ -176,12 +189,10 @@ fn setup_toasts() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::button(DELIVER)))
         .expect(Expectation::Present(Query::button(NOT_NOW))),
         create_standup_summary("saved-not-delivered")?
-            .expect(Expectation::Present(Query::name(SAVED_TO_LIBRARY)))
-            .expect(Expectation::Present(Query::id(
-                "not-delivered-finish-setup",
-            ))),
-        // Alone in a compact window the details say no harness has it, and lead to Setup as the
-        // toast does (at regular width the sidebar's footer says it instead).
+            .expect(Expectation::Absent(Query::name(SAVED_TO_LIBRARY)))
+            .expect(Expectation::Absent(Query::id("not-delivered-finish-setup"))),
+        // Alone in a compact window the details say no harness has it, and lead to Setup (at
+        // regular width the sidebar's footer does).
         create_standup_summary("saved-not-delivered-details")?
             .only_at(WidthClass::Compact)
             .expect(Expectation::Present(
@@ -222,7 +233,8 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::name("+ Codex")))
             .expect(Expectation::Present(Query::button("Keep both")))
             .expect(Expectation::Present(Query::button("Use Library version"))),
-        // Saving says which harness kept its own version, and offers the review.
+        // After a save, the open details still say which harness kept its own version and offer
+        // the review, so no notification repeats it.
         opened("other-version-saved")?
             .act(Act::Click(Query::button("Edit")))
             .act(Act::Type {
@@ -231,8 +243,18 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
             })
             .act(Act::keys("cmd-s"))
             .act(Act::WaitMs(1_500))
-            .expect(Expectation::Present(Query::id(
-                "saved-review-other-version",
+            .expect(Expectation::Present(line.clone()))
+            .expect(Expectation::Present(Query::button("Review")))
+            .expect(Expectation::Present(Query::button("Edit")))
+            .expect(Expectation::Absent(Query::id("saved-review-other-version"))),
+        // The harnesses chip lists each harness with its own command to copy.
+        opened("harnesses-list")?
+            .act(Act::Click(Query::id("resource-harnesses-chip")))
+            .expect(Expectation::Present(Query::button(
+                "Copy /release-check for Claude Code",
+            )))
+            .expect(Expectation::Present(Query::button(
+                "Copy $release-check for Codex",
             ))),
         opened("other-version-replaced")?
             .act(Act::Click(Query::button("Review")))
@@ -282,10 +304,11 @@ fn footer() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Seed::EmptyLibrary,
         )?
         .only_at(WidthClass::Regular)
-        .expect(Expectation::Present(Query::id("primary-nav-finish-setup")))
+        // The empty page offers it, so the footer doesn't.
+        .expect(Expectation::Absent(Query::id("primary-nav-finish-setup")))
         .expect(Expectation::Count {
             query: Query::button(FINISH_SETUP),
-            count: 2,
+            count: 1,
         }),
         Scenario::new(
             ScenarioRoute::Skills,
@@ -358,13 +381,14 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Skills, "select", Seed::fixture())?
             .act(Act::Click(row("Code Review, Skill in the Library")))
             .expect(Expectation::Present(Query::heading("Code Review")))
-            .expect(Expectation::Present(Query::heading("Instructions")))
             .expect(Expectation::Present(Query::button("Edit")))
-            .expect(Expectation::Present(Query::heading("When agents use this"))),
+            .expect(Expectation::Present(Query::button("Add tag")))
+            .expect(Expectation::Absent(Query::heading("When agents use this"))),
         one_off()?,
         project()?,
         project_of_one_kind()?,
         new_sheet()?,
+        new_sheet_kinds()?,
         new_sheet_errors()?,
         // First page load failure shows the error and retry, never the empty state.
         Scenario::new(ScenarioRoute::Skills, "load-failed", Seed::fixture())?

@@ -9,9 +9,10 @@ use crate::features::menu::checked_items;
 use crate::features::settings_layout::{
     SettingsGroup, settings_group, settings_panel, settings_row,
 };
+use crate::features::setup_undo::SetupUndoView;
 use crate::features::sidebar::{
-    attention_dot, sidebar_bottom_divided_section, sidebar_divided_section, sidebar_frame,
-    sidebar_labeled_section, sidebar_menu_item, update_pending_label,
+    attention_dot, sidebar_bottom_divided_section, sidebar_frame, sidebar_labeled_section,
+    sidebar_menu_item, update_pending_label,
 };
 use crate::presenters::library_watch_error_message;
 use crate::presenters::{display_settings_scan_timestamp, settings_last_checked_label};
@@ -33,7 +34,9 @@ use desktop_app::editors::{self, Editor};
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::preference_writer;
 use desktop_app::preferences::{LibraryLayout, ThemePreference};
-use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button as app_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, CONTROL_HEIGHT, button as app_button, disclosure_button,
+};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::setting_row::SettingRow;
@@ -69,10 +72,7 @@ use runtime::preferences::{
 use std::path::Path;
 use std::sync::Arc;
 
-const USAGE_HISTORY_DESCRIPTION: &str =
-    "Resets usage counts for your resources, including how often each was used over time.";
 const OPEN_FILES_IN: &str = "Open files in";
-const LIBRARY_KEPT_ON_THIS_MAC: &str = "Kept on this Mac.";
 const SETTINGS_CONTENT_MAX_WIDTH: f32 = 740.;
 
 /// The main region a Settings page renders in, scrolling with an overlay scrollbar: a column
@@ -214,7 +214,8 @@ fn update_description(status: &UpdateStatus, notes: Option<SharedString>) -> Sha
             format!("Version {version} is ready. Restart Kitling to use it.").into()
         }
         UpdateStatus::Errored(error) => UpdateProblem::from_error(error).message().into(),
-        UpdateStatus::Idle => "Check for a newer version of Kitling.".into(),
+        // Not checked yet: "Check now" says enough.
+        UpdateStatus::Idle => SharedString::default(),
         UpdateStatus::Checking => "Checking for updates".into(),
         UpdateStatus::UpToDate => "Kitling is up to date.".into(),
         UpdateStatus::Downloading { .. } => "Downloading and verifying the update".into(),
@@ -372,11 +373,15 @@ pub(crate) struct SettingsView {
     harnesses: Entity<HarnessesView>,
     sources: Entity<super::sources_settings::SourcesSettingsView>,
     library_file: Entity<LibraryFileView>,
+    undo: Entity<SetupUndoView>,
     interrupted_changes: Entity<InterruptedChangesView>,
     agent_setup: Entity<AgentSetupView>,
     agent_eval_budget: Entity<super::agent_eval_budget::AgentEvalBudgetView>,
     kitling_skill: Entity<super::kitling_skill_view::KitlingSkillView>,
     evals: Option<Entity<super::evals_settings_view::EvalsSettingsView>>,
+    /// Harnesses › Advanced and Agent access › Troubleshooting, closed until asked for.
+    checks_open: bool,
+    troubleshooting_open: bool,
     shown_page: SettingsPage,
     /// What this view last drew from the Library session, Setup, mutation and Resources
     /// state; their notifications re-render it only when this changes.
@@ -486,6 +491,8 @@ impl SettingsView {
         });
         let library_file =
             cx.new(|cx| LibraryFileView::new(library.clone(), LibraryFilePlacement::Settings, cx));
+        let undo = cx.new(|cx| SetupUndoView::new(library.clone(), cx));
+        let account_runtime = settings_route.read(cx).account_runtime();
         let interrupted_changes = cx.new(|cx| InterruptedChangesView::new(library.clone(), cx));
         let parent = cx.weak_entity();
         let sidebar =
@@ -498,6 +505,9 @@ impl SettingsView {
             cx.observe(&setup_stage, |_, _, cx| cx.notify()),
             // General shows the list only while a change waits.
             cx.observe(&interrupted_changes, |_, _, cx| cx.notify()),
+            cx.observe(&undo, |_, _, cx| cx.notify()),
+            // General leads with the account while it needs attention.
+            cx.observe(&account_runtime, |_, _, cx| cx.notify()),
             // The route forwards the updater's notifications, so observing it covers update
             // status.
             cx.observe(&settings_route, |view, route, cx| {
@@ -551,11 +561,14 @@ impl SettingsView {
             harnesses,
             sources,
             library_file,
+            undo,
             interrupted_changes,
             agent_setup,
             agent_eval_budget,
             kitling_skill,
             evals: None,
+            checks_open: false,
+            troubleshooting_open: false,
             sidebar,
             logs: LogsSave::Idle,
             logs_task: None,
@@ -785,10 +798,7 @@ impl SettingsView {
     }
 
     fn render_usage_history_settings(&self, cx: &Context<Self>) -> SettingRow {
-        settings_row(
-            "usage-history-group",
-            "Usage history",
-            USAGE_HISTORY_DESCRIPTION,
+        SettingRow::new("usage-history-group", "Usage history").field(
             app_button("clear-usage-history", ButtonRole::Destructive)
                 .label("Clear history")
                 .disabled(
@@ -807,9 +817,33 @@ impl SettingsView {
         )
     }
 
+    /// Rows few people need, behind a disclosure of their own.
+    fn render_advanced(
+        id: &'static str,
+        label: &'static str,
+        open: bool,
+        toggle: fn(&mut Self),
+        group: impl FnOnce() -> SettingsGroup,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        v_flex()
+            .gap_2()
+            .items_start()
+            .child(
+                disclosure_button(id, label, open, cx)
+                    .ml_neg_2p5()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        toggle(this);
+                        cx.notify();
+                    })),
+            )
+            .when(open, |this| this.child(group()))
+    }
+
     fn render_harness_checks_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let refresh_available = self.library.read(cx).data_root().is_some();
-        settings_panel("Harness checks")
+        settings_group("settings-section-Harness checks")
+            .accessibility_label("Harness checks")
             .child(settings_row(
                 "automatic-source-checks-group",
                 "Check automatically",
@@ -856,26 +890,34 @@ impl SettingsView {
         ))
     }
 
-    fn render_launch_at_login_settings(&self, cx: &Context<Self>) -> SettingsGroup {
-        settings_panel("Startup")
-            .child(settings_row(
-                "launch-at-login-group",
-                "Open at login",
-                "Quitting Kitling keeps it closed.",
-                Switch::new("launch-at-login")
-                    .checked(
-                        self.settings_route
-                            .read(cx)
-                            .preferences()
-                            .setup
-                            .launch_at_login,
-                    )
-                    .accessibility_label("Open at login")
-                    .tooltip("Toggle Kitling launch at login")
-                    .on_click(cx.listener(|this, enabled: &bool, window, cx| {
-                        this.set_launch_at_login(*enabled, window, cx);
-                    })),
-            ))
+    /// What the app does by itself: the editor it opens files in, starting at login, and the
+    /// usage it keeps.
+    fn render_app_settings(&self, cx: &Context<Self>) -> SettingsGroup {
+        settings_panel("App")
+            .when_some(self.render_editor_setting(cx), |this, row| {
+                this.child(row).child(Separator::horizontal())
+            })
+            .when(cfg!(target_os = "macos"), |this| {
+                this.child(
+                    SettingRow::new("launch-at-login-group", "Open at login").field(
+                        Switch::new("launch-at-login")
+                            .checked(
+                                self.settings_route
+                                    .read(cx)
+                                    .preferences()
+                                    .setup
+                                    .launch_at_login,
+                            )
+                            .accessibility_label("Open at login")
+                            .tooltip("Toggle Kitling launch at login")
+                            .on_click(cx.listener(|this, enabled: &bool, window, cx| {
+                                this.set_launch_at_login(*enabled, window, cx);
+                            })),
+                    ),
+                )
+                .child(Separator::horizontal())
+            })
+            .child(self.render_usage_history_settings(cx))
             .when_some(
                 self.settings_route
                     .read(cx)
@@ -943,45 +985,49 @@ impl SettingsView {
         settings_panel("Library")
             .child(
                 SettingRow::new("library-location-group", "Your Library")
-                    .description(
-                        v_flex()
-                            .gap_1()
-                            .child(LIBRARY_KEPT_ON_THIS_MAC)
-                            .children(self.render_library_status(cx)),
-                    )
-                    .accessibility_description(LIBRARY_KEPT_ON_THIS_MAC)
+                    .when_some(self.render_library_status(cx), SettingRow::description)
                     .field(self.render_library_actions(cx)),
             )
             .child(Separator::horizontal())
-            .child(settings_row(
-                "setup-again-row",
-                "Setup",
-                "Choose your AI harnesses and where your plugins come from again.",
-                app_button("settings-run-setup-again", ButtonRole::Neutral)
-                    .label("Run setup again")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSetup), cx)),
-            ))
-            .child(Separator::horizontal())
             .child(self.library_file.clone())
+            .child(Separator::horizontal())
+            .child(
+                SettingRow::new("setup-again-row", "Setup").field(
+                    h_flex()
+                        .gap_2()
+                        .children(SetupUndoView::button(&self.undo, cx))
+                        .child(
+                            app_button("settings-run-setup-again", ButtonRole::Neutral)
+                                .label("Run setup again")
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(ShowSetup), cx);
+                                }),
+                        ),
+                ),
+            )
+            .when(self.undo.read(cx).has_result(), |this| {
+                this.child(self.undo.clone())
+            })
     }
 
     fn render_general_settings(&self, cx: &Context<Self>) -> impl IntoElement {
+        // The sidebar's "account needs attention" leads here, so the account then comes first.
+        let attention = account_attention(self.settings_route.read(cx), cx);
         v_flex()
             .gap_6()
             .when(!self.interrupted_changes.read(cx).is_empty(), |this| {
                 this.child(self.interrupted_changes.clone())
             })
+            .when(attention, |this| this.child(self.account.clone()))
+            .child(self.render_appearance_settings(cx))
             .child(self.render_library_settings(cx))
-            .children(self.render_editor_settings(cx))
-            .when(cfg!(target_os = "macos"), |this| {
-                this.child(self.render_launch_at_login_settings(cx))
-            })
-            .child(settings_panel("History").child(self.render_usage_history_settings(cx)))
+            .child(self.render_app_settings(cx))
+            .when(!attention, |this| this.child(self.account.clone()))
     }
 
     /// Which app a button such as "Open in Cursor" opens files in. Without a code editor on this
     /// Mac there is nothing to choose: files open in its text editor.
-    fn render_editor_settings(&self, cx: &Context<Self>) -> Option<SettingsGroup> {
+    fn render_editor_setting(&self, cx: &Context<Self>) -> Option<SettingRow> {
         let found = desktop_app::host::Host::get(cx).editors.found();
         let automatic = editors::automatic_editor(&found)?;
         // One chosen earlier and since uninstalled is Automatic again.
@@ -1024,12 +1070,12 @@ impl SettingsView {
                     },
                 )
             });
-        Some(settings_panel("Files").child(settings_row(
+        Some(settings_row(
             "settings-editor-row",
             OPEN_FILES_IN,
             description,
             menu,
-        )))
+        ))
     }
 
     fn set_agent_writes(&self, policy: AgentWritePolicy, cx: &mut Context<Self>) {
@@ -1052,9 +1098,6 @@ impl SettingsView {
         let evals = preferences.agent_evals;
         let evals_error = preferences.agent_evals_error.clone();
         settings_panel("Permissions")
-            .description(
-                "Claude Code and other AI harnesses that work with your Library through Kitling.",
-            )
             .child(settings_row(
                 "agent-writes-group",
                 agents_settings::AGENT_WRITES_LABEL,
@@ -1125,6 +1168,8 @@ impl SettingsView {
             .when_some(evals_error, |this, error| {
                 this.child(settings_error("agent-evals-error", error))
             })
+            .child(Separator::horizontal())
+            .child(self.kitling_skill.clone())
     }
 
     fn render_troubleshooting_settings(cx: &Context<Self>) -> SettingsGroup {
@@ -1139,17 +1184,19 @@ impl SettingsView {
                     agents_settings::socket_state_label(&supervisor.cli_socket_status());
                 status_line("agent-socket-status", label, tone, tone.icon(), cx).into_any_element()
             });
-        settings_panel("Troubleshooting").child(settings_path_row(
-            "agent-socket-row",
-            "CLI socket",
-            agents_settings::socket_path_label(
-                socket.as_deref(),
-                crate::routes::resources::resource_presenters::display_home(cx).as_deref(),
-            ),
-            socket_copy,
-            state,
-            cx,
-        ))
+        settings_group("settings-section-Troubleshooting")
+            .accessibility_label(TROUBLESHOOTING)
+            .child(settings_path_row(
+                "agent-socket-row",
+                "CLI socket",
+                agents_settings::socket_path_label(
+                    socket.as_deref(),
+                    crate::routes::resources::resource_presenters::display_home(cx).as_deref(),
+                ),
+                socket_copy,
+                state,
+                cx,
+            ))
     }
 
     fn render_theme_choice(&self, cx: &Context<Self>) -> RadioGroup {
@@ -1211,38 +1258,16 @@ impl SettingsView {
     }
 
     fn render_appearance_settings(&self, cx: &Context<Self>) -> SettingsGroup {
-        let resolved_label = if cx.theme().mode.is_dark() {
-            "dark"
-        } else {
-            "light"
-        };
-        let preference_description = match self.settings_route.read(cx).preferences().theme {
-            ThemePreference::System => {
-                format!("Matches macOS (currently {resolved_label}).")
-            }
-            ThemePreference::Light => "Always light.".to_owned(),
-            ThemePreference::Dark => "Always dark.".to_owned(),
-        };
-
-        settings_group("settings-section-Theme")
-            .accessibility_label("Appearance")
-            .child(settings_row(
-                "theme-preference-row",
-                "Theme",
-                preference_description,
-                self.render_theme_choice(cx),
-            ))
+        settings_panel("Appearance")
+            .child(
+                SettingRow::new("theme-preference-row", "Theme")
+                    .field(self.render_theme_choice(cx)),
+            )
             .child(Separator::horizontal())
-            .child(settings_row(
-                "library-layout-row",
-                "Library layout",
-                match self.settings_route.read(cx).preferences().library_layout {
-                    LibraryLayout::List => "Name and description on two lines.",
-                    LibraryLayout::Compact => "One line per item, to see more at once.",
-                    LibraryLayout::Grid => "Cards in three columns.",
-                },
-                self.render_library_layout_choice(cx),
-            ))
+            .child(
+                SettingRow::new("library-layout-row", "Library layout")
+                    .field(self.render_library_layout_choice(cx)),
+            )
             .when_some(
                 self.settings_route
                     .read(cx)
@@ -1330,11 +1355,13 @@ impl SettingsView {
         let description = update_description(&update_status, settings.update_notes(cx));
         let update_row = SettingRow::new("about-updates-status", "Software update")
             .wide_description(true)
-            .description(Self::update_status_description(
-                &update_status,
-                description,
-                cx,
-            ))
+            .when(!description.is_empty(), |row| {
+                row.description(Self::update_status_description(
+                    &update_status,
+                    description,
+                    cx,
+                ))
+            })
             .field(
                 h_flex()
                     .items_center()
@@ -1497,7 +1524,14 @@ impl Render for SettingsView {
                 .gap_6()
                 .child(self.harnesses.clone())
                 .child(self.render_harness_plugins_settings(cx))
-                .child(self.render_harness_checks_settings(cx))
+                .child(Self::render_advanced(
+                    "settings-harness-checks",
+                    "Advanced",
+                    self.checks_open,
+                    |this| this.checks_open = !this.checks_open,
+                    || self.render_harness_checks_settings(cx),
+                    cx,
+                ))
                 .into_any_element(),
             SettingsPage::Agents => v_flex()
                 .gap_6()
@@ -1520,13 +1554,17 @@ impl Render for SettingsView {
                     cx,
                 ))
                 .child(self.agent_setup.clone())
-                .child(settings_panel("Teach your agents").child(self.kitling_skill.clone()))
-                .child(Self::render_troubleshooting_settings(cx))
+                .child(Self::render_advanced(
+                    "settings-troubleshooting",
+                    TROUBLESHOOTING,
+                    self.troubleshooting_open,
+                    |this| this.troubleshooting_open = !this.troubleshooting_open,
+                    || Self::render_troubleshooting_settings(cx),
+                    cx,
+                ))
                 .into_any_element(),
             SettingsPage::Evals => self.render_evals_settings(cx),
             SettingsPage::Sources => self.sources.clone().into_any_element(),
-            SettingsPage::Appearance => self.render_appearance_settings(cx).into_any_element(),
-            SettingsPage::Account => self.account.clone().into_any_element(),
             SettingsPage::About => self.render_about_settings(cx).into_any_element(),
         };
         settings_page(
@@ -1539,6 +1577,18 @@ impl Render for SettingsView {
             cx,
         )
     }
+}
+
+const TROUBLESHOOTING: &str = "Troubleshooting";
+
+fn account_attention(settings: &SettingsRoute, cx: &App) -> bool {
+    let runtime = settings.account_runtime();
+    let account = runtime.read(cx);
+    account_needs_attention(
+        &account.state(),
+        account.session_expired(),
+        account.auth_error().is_some(),
+    )
 }
 
 pub(crate) struct SettingsSidebarView {
@@ -1582,12 +1632,10 @@ impl SettingsSidebarView {
     ) -> SidebarMenuItem {
         let id = match page {
             SettingsPage::General => "settings-nav-general",
-            SettingsPage::Appearance => "settings-nav-appearance",
             SettingsPage::Harnesses => "settings-nav-harnesses",
             SettingsPage::Sources => "settings-nav-sources",
             SettingsPage::Agents => "settings-nav-agents",
             SettingsPage::Evals => "settings-nav-evals",
-            SettingsPage::Account => "settings-nav-account",
             SettingsPage::About => "settings-nav-about",
         };
         let parent = self.parent.clone();
@@ -1596,8 +1644,8 @@ impl SettingsSidebarView {
             .icon(Icon::empty().path(page.icon_path()))
             .on_click(move |_, _, cx| Self::emit(&parent, SettingsEvent::ShowPage(page), cx));
         match page {
-            SettingsPage::Account if account_attention => item
-                .accessibility_label("Account, needs attention")
+            SettingsPage::General if account_attention => item
+                .accessibility_label("General, account needs attention")
                 .suffix(|_, cx| attention_dot(cx.theme().warning)),
             SettingsPage::About => match update_pending {
                 Some(pending) => item
@@ -1625,13 +1673,7 @@ impl Render for SettingsSidebarView {
             .sidebar_child_background(cx.theme().sidebar);
         let (current_page, return_route, account_attention, update_pending) = {
             let settings = self.settings_route.read(cx);
-            let account_runtime = settings.account_runtime();
-            let account = account_runtime.read(cx);
-            let account_attention = account_needs_attention(
-                &account.state(),
-                account.session_expired(),
-                account.auth_error().is_some(),
-            );
+            let account_attention = account_attention(settings, cx);
             let update_pending = update_pending_label(&settings.update_status(cx));
             (
                 settings.page(),
@@ -1665,9 +1707,7 @@ impl Render for SettingsSidebarView {
                 cx,
             )
         };
-        let app_items = SettingsPage::APP_PAGES.map(nav_item);
-        let library_items = SettingsPage::LIBRARY_PAGES.map(nav_item);
-        let account_items = SettingsPage::ACCOUNT_PAGES.map(nav_item);
+        let items = SettingsPage::ALL.map(nav_item);
         let sidebar_width = settings_sidebar_width(window);
         let sidebar = Sidebar::new("settings-navigation")
             .w(sidebar_width)
@@ -1678,9 +1718,7 @@ impl Render for SettingsSidebarView {
             .border_r_0()
             .children([
                 sidebar_bottom_divided_section("Leave Settings", [back_item], cx),
-                sidebar_labeled_section("Settings", app_items),
-                sidebar_divided_section("Library settings", library_items, cx),
-                sidebar_divided_section("Account and about", account_items, cx),
+                sidebar_labeled_section("Settings", items),
             ]);
         sidebar_frame(
             "settings-navigation-frame",
@@ -1892,18 +1930,18 @@ mod tests {
                     .into_iter()
                     .find(|node| {
                         node.path().ends_with(&[
-                            ElementId::from("settings-nav-account"),
+                            ElementId::from("settings-nav-general"),
                             ElementId::from("sidebar-item"),
                         ])
                     })
                     .and_then(|node| node.label().map(ToOwned::to_owned))
             })
         };
-        assert_eq!(account_label(cx).as_deref(), Some("Account"));
+        assert_eq!(account_label(cx).as_deref(), Some("General"));
         account.update(cx, AccountRuntime::mark_session_expired_for_test);
         assert_eq!(
             account_label(cx).as_deref(),
-            Some("Account, needs attention")
+            Some("General, account needs attention")
         );
     }
 }

@@ -610,7 +610,7 @@ fn an_empty_page_says_where_setup_is() {
         ((NotSetUp, Some(Skill), false, false), None),
         ((LibraryOnly, Some(Skill), false, false), None),
         ((NotSetUp, None, false, true), None),
-        // A tag's page, or the Instructions kind, is not filled from the harnesses here.
+        // The Instructions kind is not filled from the harnesses here.
         ((NotSetUp, None, true, false), None),
         ((NotSetUp, Some(Instruction), true, false), None),
     ] {

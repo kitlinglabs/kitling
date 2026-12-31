@@ -7,6 +7,7 @@
 use crate::features::collection_route::{
     PaneLayout, PaneWidths, list_column, pane_toolbar, route_root, split_or_stacked,
 };
+use crate::features::document_canvas::canvas_header;
 use crate::features::retry::load_failed;
 use crate::presenters::join_names;
 use crate::routes::instructions::instructions_route::{InstructionState, InstructionsRoute};
@@ -544,6 +545,7 @@ impl InstructionsView {
         let stacked = self.pane_layout == PaneLayout::Stacked;
         v_flex()
             .id("instructions-editor-pane")
+            .bg(cx.theme().colors.list)
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -553,18 +555,15 @@ impl InstructionsView {
                         .w_full()
                         .flex_none()
                         .px(px(PAGE_GUTTER))
-                        .py_2()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
+                        .pt_2()
                         .child(self.render_switcher(entries, cx)),
                 )
             })
             .when(editor_open, |this| this.children(self.editor_body.clone()))
             .when(!editor_open, |this| {
                 this.child(
-                    pane_toolbar(&self.window_drag, Option::<gpui::Div>::None, div())
-                        .border_b_1()
-                        .border_color(cx.theme().border),
+                    self.window_drag
+                        .apply(canvas_header("instructions-pane-titlebar")),
                 )
                 .child(
                     div()
@@ -572,7 +571,6 @@ impl InstructionsView {
                         .min_h_0()
                         .w_full()
                         .px(px(PAGE_GUTTER))
-                        .pt_5()
                         .pb_4()
                         .when(failed, |this| {
                             this.child(load_failed(

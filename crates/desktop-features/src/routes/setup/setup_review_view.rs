@@ -1,7 +1,6 @@
 //! Setup's Review step: what turning the chosen harnesses on would do, before anything is
 //! written, and which version to use where two harnesses have one name with different content.
 
-use crate::features::harness_icons::icon as harness_icon;
 use crate::features::retry::load_failed;
 use crate::features::setup_undo::from_home;
 use crate::routes::discover::discover_presenters::harness_names;
@@ -27,7 +26,7 @@ use gpui::{
 };
 use gpui_base::{RadioGroup, TestSupportExt as _};
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, scroll::ScrollableElement as _,
+    ActiveTheme as _, StyledExt as _, h_flex, scroll::ScrollableElement as _, tooltip::Tooltip,
     v_flex,
 };
 use std::collections::BTreeSet;
@@ -74,7 +73,8 @@ enum State {
 
 struct Shown {
     questions: Vec<SetupQuestion>,
-    summary: Vec<(Option<HarnessId>, SharedString)>,
+    /// What changes in one line, then what is worth knowing about it.
+    summary: Vec<SharedString>,
     files: Vec<FileRow>,
     /// What each question's versions are called, beside `questions`.
     versions: Vec<Vec<VersionLabel>>,
@@ -82,9 +82,10 @@ struct Shown {
     changes: Vec<Vec<(SharedString, DiffListing)>>,
 }
 
-/// How one version is told from the others: where it is, then which harnesses have it and when it
-/// was last edited.
+/// How one version is told from the others: the harnesses that have it, or its place where they
+/// don't tell it apart, then when it was last edited. Its place is its tooltip.
 struct VersionLabel {
+    title: SharedString,
     place: SharedString,
     detail: SharedString,
 }
@@ -317,38 +318,23 @@ impl SetupReviewView {
     }
 
     fn render_summary(shown: &Shown, cx: &App) -> impl IntoElement {
-        let is_dark = cx.theme().mode.is_dark();
         v_flex()
             .id("setup-review-summary")
             .test_support()
             .role(Role::List)
             .aria_label("What will change")
-            .gap_2()
-            .children(
-                shown
-                    .summary
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (harness, line))| {
-                        h_flex()
-                            .id(("setup-review-line", index))
-                            .test_support()
-                            .role(Role::ListItem)
-                            .aria_label(line.clone())
-                            .gap_3()
-                            .items_center()
-                            .child(harness.map_or_else(
-                                || {
-                                    Icon::new(IconName::Folder)
-                                        .size_4()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .into_any_element()
-                                },
-                                |harness| harness_icon(harness, is_dark).into_any_element(),
-                            ))
-                            .child(line.clone())
-                    }),
-            )
+            .gap_1()
+            .children(shown.summary.iter().enumerate().map(|(index, line)| {
+                div()
+                    .id(("setup-review-line", index))
+                    .test_support()
+                    .role(Role::ListItem)
+                    .aria_label(line.clone())
+                    .when(index > 0, |note| {
+                        note.text_sm().text_color(cx.theme().muted_foreground)
+                    })
+                    .child(line.clone())
+            }))
     }
 
     fn render_questions(&self, shown: &Shown, cx: &Context<Self>) -> AnyElement {
@@ -363,11 +349,7 @@ impl SetupReviewView {
             ))
             .child(
                 v_flex()
-                    .mt_1()
                     .w_full()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(cx.theme().radius_lg)
                     .children(shown.questions.iter().enumerate().map(|(index, question)| {
                         self.render_question(index, question, shown, cx)
                             .when(index > 0, |this| {
@@ -393,53 +375,66 @@ impl SetupReviewView {
             .map(|(version, label)| {
                 (
                     Answer::Version(version),
-                    label.place.clone(),
+                    label.title.clone(),
                     Some(label.detail.clone()),
+                    Some(label.place.clone()),
                 )
             })
             .chain([(
                 Answer::KeepAll,
                 keep_all_label(question.versions.len()).into(),
                 None,
+                None,
             )]);
-        let radios = options.enumerate().map(|(option, (value, title, detail))| {
-            let label = detail.as_ref().map_or_else(
-                || title.clone(),
-                |detail| SharedString::from(format!("{title}, {detail}")),
-            );
-            indicated_choice(
-                SharedString::from(format!("setup-review-version-{index}-{option}")),
-                label,
-                value == answer,
-                false,
-                cx,
-            )
-            .w_full()
-            .min_h(px(36.))
-            .px_3()
-            .py_1p5()
-            .flex()
-            .items_center()
-            .gap_3()
-            .text_sm()
-            .child(render_option_text(title, detail, cx))
-            .on_change({
-                let view = cx.weak_entity();
-                move |_, _, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if let Some(answer) = this.answers.get_mut(index) {
-                            *answer = value;
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-        });
+        let radios = options
+            .enumerate()
+            .map(|(option, (value, title, detail, place))| {
+                let label = detail.as_ref().map_or_else(
+                    || title.clone(),
+                    |detail| SharedString::from(format!("{title}, {detail}")),
+                );
+                indicated_choice(
+                    SharedString::from(format!("setup-review-version-{index}-{option}")),
+                    label,
+                    value == answer,
+                    false,
+                    cx,
+                )
+                .w_full()
+                .min_h(px(36.))
+                .px_3()
+                .py_1p5()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_sm()
+                .child(
+                    render_option_text(title, detail, cx)
+                        .id(SharedString::from(format!(
+                            "setup-review-place-{index}-{option}"
+                        )))
+                        .when_some(place, |text, place| {
+                            text.tooltip(move |window, cx| {
+                                Tooltip::new(place.clone()).build(window, cx)
+                            })
+                        }),
+                )
+                .on_change({
+                    let view = cx.weak_entity();
+                    move |_, _, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            if let Some(answer) = this.answers.get_mut(index) {
+                                *answer = value;
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+            });
         let name = question.slug.to_string();
         v_flex()
             .w_full()
             .gap_2()
-            .px_4()
             .py_3()
             .child(
                 div()
@@ -647,7 +642,7 @@ fn locations_label(count: usize) -> String {
 }
 
 /// "Codex doesn’t take commands, so tidy isn’t added there", one line for each harness.
-fn skipped_lines(skipped: &[SetupSkipped]) -> Vec<(Option<HarnessId>, SharedString)> {
+fn skipped_lines(skipped: &[SetupSkipped]) -> Vec<SharedString> {
     skipped
         .chunk_by(|left, right| left.harness == right.harness)
         .map(|skipped| {
@@ -667,12 +662,12 @@ fn skipped_lines(skipped: &[SetupSkipped]) -> Vec<(Option<HarnessId>, SharedStri
                 }
                 items => format!("{} items aren’t", items.len()),
             };
-            let line = format!(
+            format!(
                 "{} doesn’t take {}, so {what} added there",
                 runtime::harness_catalog::display_name(harness),
                 kinds.join(" or "),
-            );
-            (Some(harness), line.into())
+            )
+            .into()
         })
         .collect()
 }
@@ -704,53 +699,69 @@ fn render_option_text(
         }))
 }
 
-/// What the Library will hold, what stays, then what each harness gets.
-fn summary(files: &[SetupFile], library_items: usize) -> Vec<(Option<HarnessId>, SharedString)> {
+/// One line for what the Library will hold and what each harness gets, then what stays.
+fn summary(files: &[SetupFile], library_items: usize) -> Vec<SharedString> {
     let kept = Counted::of(
         files
             .iter()
             .filter(|file| file.outcome != SetupOutcome::Added),
     );
-    let mut lines = Vec::new();
-    if library_items > kept.items {
-        lines.push((
-            None,
-            format!("Your Library will have {} in all", items(library_items)).into(),
-        ));
-    }
-    if let Some(label) = kept.label() {
-        let line = if kept.is_one() {
-            format!("{label} keeps its name and place")
-        } else {
-            format!("{label} keep their names and places")
-        };
-        lines.push((None, capitalized(&line).into()));
-    }
     let harnesses = files
         .iter()
         .flat_map(|file| file.harnesses.iter().copied())
         .collect::<BTreeSet<_>>();
     let added = harnesses
         .into_iter()
-        .filter_map(|harness| {
-            let label = Counted::of(files.iter().filter(|file| {
+        .map(|harness| {
+            let counted = Counted::of(files.iter().filter(|file| {
                 file.outcome == SetupOutcome::Added && file.harnesses.contains(&harness)
-            }))
-            .label()?;
-            Some((
-                Some(harness),
-                SharedString::from(format!(
-                    "{} gets {label}",
-                    runtime::harness_catalog::display_name(harness),
-                )),
-            ))
+            }));
+            (runtime::harness_catalog::display_name(harness), counted)
+        })
+        .filter(|(_, counted)| counted.label().is_some())
+        .collect::<Vec<_>>();
+    let mut headline = Vec::new();
+    if library_items > kept.items {
+        headline.push(format!("Your Library will have {}", items(library_items)));
+    }
+    headline.push(gets_line(&added));
+    let mut lines = vec![headline.join(". ").into()];
+    if let Some(label) = kept.label() {
+        let line = if kept.is_one() {
+            format!("{label} already in your harnesses stays where it is")
+        } else {
+            format!("{label} already in your harnesses stay where they are")
+        };
+        lines.push(capitalized(&line).into());
+    }
+    lines
+}
+
+/// "Claude Code gets 10 and Codex gets 8, each with your global instructions".
+fn gets_line(added: &[(&'static str, Counted)]) -> String {
+    let all_alike = added.len() > 1
+        && added
+            .iter()
+            .all(|(_, counted)| counted.items > 0 && counted.instructions);
+    let gets = added
+        .iter()
+        .filter_map(|(harness, counted)| {
+            Some(if all_alike {
+                format!("{harness} gets {}", counted.items)
+            } else {
+                format!("{harness} gets {}", counted.label()?)
+            })
         })
         .collect::<Vec<_>>();
-    if added.is_empty() {
-        lines.push((None, "Nothing new is added to your harnesses".into()));
+    if gets.is_empty() {
+        return "Nothing new is added to your harnesses".to_owned();
     }
-    lines.extend(added);
-    lines
+    let gets = crate::presenters::join_names(&gets);
+    if all_alike {
+        format!("{gets}, each with your global instructions")
+    } else {
+        gets
+    }
 }
 
 /// Files as the Library counts them: global instructions have a page of their own, so they are
@@ -838,16 +849,19 @@ fn version_labels(
                         })
                 })
                 .collect::<Vec<_>>();
+            let place = SharedString::from(place_label(&version.paths, home));
+            let title = if only_here.is_empty() {
+                place.clone()
+            } else {
+                harness_names(&only_here).into()
+            };
             let mut details = Vec::new();
-            if !only_here.is_empty() {
-                details.push(harness_names(&only_here));
-            }
             if let Some(edited) = version
                 .edited_at_ms
                 .and_then(chrono::DateTime::from_timestamp_millis)
             {
                 details.push(format!(
-                    "edited {}",
+                    "Edited {}",
                     crate::routes::resources::version_history::parsed_version_date_label(
                         edited.fixed_offset(),
                         now
@@ -858,8 +872,9 @@ fn version_labels(
                 }
             }
             VersionLabel {
-                place: place_label(&version.paths, home).into(),
-                detail: details.join(" · ").into(),
+                title,
+                place,
+                detail: details.join(", ").into(),
             }
         })
         .collect()
@@ -894,7 +909,7 @@ fn compared_versions(
         .filter_map(|(version, label)| {
             let changes = version.changes.as_ref()?;
             Some((
-                format!("{} compared with {}", label.place, first.place).into(),
+                format!("{} compared with {}", label.title, first.title).into(),
                 DiffListing::new(DiffRows::build(changes, &[])),
             ))
         })
@@ -918,7 +933,7 @@ fn new_names(question: &SetupQuestion, labels: &[VersionLabel]) -> String {
         .map(|(version, label)| {
             format!(
                 "The one in {} becomes {} and is added to your other harnesses.",
-                label.place, version.slug
+                label.title, version.slug
             )
         })
         .collect::<Vec<_>>()
@@ -954,10 +969,7 @@ mod tests {
             skipped(Codex, Command, "tidy"),
             skipped(Amp, Agent, "reviewer"),
             skipped(Amp, Command, "tidy"),
-        ])
-        .into_iter()
-        .map(|(_, line)| line.to_string())
-        .collect::<Vec<_>>();
+        ]);
         assert_eq!(
             lines,
             [
@@ -973,7 +985,7 @@ mod tests {
             file("deploy", "/h/a/deploy", Codex, SetupOutcome::Added),
             file("deploy", "/h/b/deploy", Codex, SetupOutcome::Added),
         ];
-        assert_eq!(summary(&files, 0)[0].1.as_ref(), "Codex gets 1 item");
+        assert_eq!(summary(&files, 0)[0].as_ref(), "Codex gets 1 item");
         assert_eq!(locations_label(files.len()), "See all 2 locations");
     }
 
@@ -1009,23 +1021,18 @@ mod tests {
                 SetupOutcome::Added,
             ),
         ];
-        let lines = summary(&files, 2)
-            .into_iter()
-            .map(|(_, line)| line.to_string())
-            .collect::<Vec<_>>();
         assert_eq!(
-            lines,
-            ["2 items keep their names and places", "Codex gets 1 item"]
-        );
-        let lines = summary(&files[..1], 1)
-            .into_iter()
-            .map(|(_, line)| line.to_string())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            lines,
+            summary(&files, 2),
             [
-                "1 item keeps its name and place",
-                "Nothing new is added to your harnesses"
+                "Codex gets 1 item",
+                "2 items already in your harnesses stay where they are"
+            ]
+        );
+        assert_eq!(
+            summary(&files[..1], 1),
+            [
+                "Nothing new is added to your harnesses",
+                "1 item already in your harnesses stays where it is"
             ]
         );
     }
@@ -1037,14 +1044,8 @@ mod tests {
             kind,
             ..file(name, &format!("/h/{name}"), ClaudeCode, outcome)
         };
-        let lines = |files: &[SetupFile], total| {
-            summary(files, total)
-                .into_iter()
-                .map(|(_, line)| line.to_string())
-                .collect::<Vec<_>>()
-        };
         assert_eq!(
-            lines(
+            summary(
                 &[
                     at("review", Skill, SetupOutcome::Added),
                     at("deploy", Skill, SetupOutcome::Added),
@@ -1053,12 +1054,29 @@ mod tests {
                 2
             ),
             [
-                "Your Library will have 2 items in all",
-                "Claude Code gets 2 items and your global instructions"
+                "Your Library will have 2 items. Claude Code gets 2 items and your global instructions",
+            ]
+        );
+        let shared = |name: &str, kind| SetupFile {
+            harnesses: vec![ClaudeCode, Codex],
+            ..at(name, kind, SetupOutcome::Added)
+        };
+        assert_eq!(
+            summary(
+                &[
+                    at("tidy", Skill, SetupOutcome::Added),
+                    shared("review", Skill),
+                    shared("instructions", ResourceKind::Instruction),
+                ],
+                2
+            ),
+            [
+                "Your Library will have 2 items. Claude Code gets 2 and Codex gets 1, each with \
+                 your global instructions",
             ]
         );
         assert_eq!(
-            lines(
+            summary(
                 &[at(
                     "CLAUDE.md",
                     ResourceKind::Instruction,
@@ -1067,8 +1085,8 @@ mod tests {
                 0
             ),
             [
-                "Your global instructions keep their names and places",
-                "Nothing new is added to your harnesses"
+                "Nothing new is added to your harnesses",
+                "Your global instructions already in your harnesses stay where they are"
             ]
         );
     }
@@ -1082,8 +1100,8 @@ mod tests {
             SetupOutcome::Kept,
         )];
         assert_eq!(
-            summary(&files, 5)[0].1.as_ref(),
-            "Your Library will have 5 items in all"
+            summary(&files, 5)[0].as_ref(),
+            "Your Library will have 5 items. Nothing new is added to your harnesses"
         );
     }
 
@@ -1127,7 +1145,7 @@ mod tests {
     }
 
     #[test]
-    fn versions_are_told_apart_by_place_and_a_harness_that_loads_both_is_left_out() {
+    fn versions_are_told_apart_by_harness_and_one_that_loads_both_is_left_out() {
         let now = chrono::DateTime::from_timestamp_millis(100 * 24 * 60 * 60 * 1_000)
             .unwrap_or_default()
             .with_timezone(&chrono::Local);
@@ -1144,14 +1162,15 @@ mod tests {
                 "~/.agents/skills/review and 1 more place"
             ]
         );
-        assert!(labels[0].detail.starts_with("Claude Code · edited "));
+        assert_eq!(labels[0].title.as_ref(), "Claude Code");
+        assert!(labels[0].detail.starts_with("Edited "));
         assert!(!labels[0].detail.contains("newest"));
-        assert!(labels[1].detail.starts_with("Codex and Amp · edited "));
-        assert!(labels[1].detail.ends_with(" · newest"));
+        assert_eq!(labels[1].title.as_ref(), "Codex and Amp");
+        assert!(labels[1].detail.starts_with("Edited "));
+        assert!(labels[1].detail.ends_with(", newest"));
         assert_eq!(
             new_names(&question, &labels),
-            "The one in ~/.agents/skills/review and 1 more place becomes review-codex and is \
-             added to your other harnesses."
+            "The one in Codex and Amp becomes review-codex and is added to your other harnesses."
         );
         let Some(SetupChoice {
             chosen: SetupChosen::Use { path, replaces },

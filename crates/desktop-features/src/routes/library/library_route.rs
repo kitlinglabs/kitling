@@ -80,12 +80,11 @@ pub(crate) struct LibraryViewState {
     pub(crate) harness_filter: Option<HarnessId>,
     pub(crate) only_off: bool,
     pub(crate) tag_filter: Option<engine::queries::ResourceTagFilter>,
-    pub(crate) tag_page: bool,
     pub(crate) source_filter: Option<SourceFilter>,
     pub(crate) search: Entity<InputState>,
     pub(crate) activity_window: ActivityWindow,
     pub(crate) resource_sort: ResourceSort,
-    /// Settings › Appearance, Library layout.
+    /// Settings › General, Library layout.
     pub(crate) preferred_collection_view: LibraryLayout,
     pub(crate) collection_focus: FocusHandle,
     pub(crate) resource_list_scroll: UniformListScrollHandle,
@@ -252,12 +251,7 @@ impl LibraryRoute {
         self.model.only_off = value;
     }
 
-    pub(crate) fn set_tag_filter(
-        &mut self,
-        filter: Option<engine::queries::ResourceTagFilter>,
-        page: bool,
-    ) {
-        self.model.tag_page = page && filter.is_some();
+    pub(crate) fn set_tag_filter(&mut self, filter: Option<engine::queries::ResourceTagFilter>) {
         self.model.tag_filter = filter;
     }
 
@@ -265,9 +259,10 @@ impl LibraryRoute {
         self.model.source_filter = filter;
     }
 
-    pub(crate) fn tag_page(&self) -> Option<&str> {
-        match (&self.model.tag_filter, self.model.tag_page) {
-            (Some(engine::queries::ResourceTagFilter::Tag(tag)), true) => Some(tag),
+    /// The tag the list is filtered by.
+    pub(crate) fn filtered_tag(&self) -> Option<&str> {
+        match &self.model.tag_filter {
+            Some(engine::queries::ResourceTagFilter::Tag(tag)) => Some(tag),
             _ => None,
         }
     }
@@ -289,8 +284,6 @@ impl LibraryRoute {
         let query = self.model.search.read(cx).value();
         let off_filter = if self.model.only_off {
             engine::queries::ResourceOffFilter::OnlyOff
-        } else if self.model.tag_page {
-            engine::queries::ResourceOffFilter::All
         } else {
             engine::queries::ResourceOffFilter::OnlyOn
         };
@@ -336,7 +329,7 @@ impl LibraryRoute {
                 });
             }
         });
-        // Settings › Appearance changes the layout while the Library is open in the background.
+        // Settings › General changes the layout while the Library is open in the background.
         let layout_subscription =
             cx.observe_global::<preference_writer::PreferenceWriter>(|this, cx| {
                 let layout = preference_writer::library_layout(cx);
@@ -358,7 +351,6 @@ impl LibraryRoute {
                 harness_filter: None,
                 only_off: false,
                 tag_filter: None,
-                tag_page: false,
                 source_filter: None,
                 search,
                 activity_window: ActivityWindow::Days30,
@@ -522,17 +514,6 @@ impl LibraryRoute {
 
     pub(crate) fn resource_changes_writing(&self) -> bool {
         self.pending_changes.any_writing()
-    }
-
-    pub(crate) fn shown_tags(&self) -> std::borrow::Cow<'_, [engine::read_models::TagSummary]> {
-        let Some(status) = self.model.library_status_read_model.as_deref() else {
-            return std::borrow::Cow::Borrowed(&[]);
-        };
-        crate::routes::library::pending_projection::project_tags(
-            &status.tags,
-            self.model.library_resource_page.as_deref(),
-            &self.pending_changes,
-        )
     }
 
     pub(crate) fn reset_for_library_switch(&mut self) {

@@ -313,6 +313,7 @@ impl ResourceEditorController {
             )
         });
         let footer_view = view.clone();
+        let header_view = view.clone();
         let save_view = view.clone();
         let cancel_view = view.clone();
         let focus_state = state.clone();
@@ -337,6 +338,10 @@ impl ResourceEditorController {
             px(RESOURCE_EDITOR_SHEET_MIN_HEIGHT),
         ))
         .resizable(true)
+        .header(move |_, cx| {
+            crate::routes::resource_editor::fields::create_header(&header_view, cx)
+                .into_any_element()
+        })
         .footer(move |_, cx| render_resource_create_dialog_footer(&footer_view, cx))
         .on_ok(move |window, cx| {
             save_view.update(cx, |this, cx| this.save_resource(window, cx));

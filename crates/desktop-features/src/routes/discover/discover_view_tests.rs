@@ -708,7 +708,7 @@ fn a_plugin_added_through_another_catalog_shows_added(cx: &mut TestAppContext) {
     redraw(&view, cx);
     assert_eq!(
         label_of(cx, "discover-detail-address").as_deref(),
-        Some("Open in browser: github.com/other/tools")
+        Some("other/tools, opens in your browser")
     );
 }
 

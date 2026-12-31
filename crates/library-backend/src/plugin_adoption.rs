@@ -650,7 +650,11 @@ impl SqliteLibraryBackend {
         SqliteLibraryBackendError,
     > {
         let mut reviews = Vec::with_capacity(plan.members.len());
-        for member in &plan.members {
+        for member in plan
+            .members
+            .iter()
+            .filter(|member| !member.deleted_upstream())
+        {
             let incoming = match &member.incoming {
                 Ok(incoming) => incoming,
                 Err(refusal) => return Ok(Err(refusal.clone())),

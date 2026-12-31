@@ -94,6 +94,7 @@ fn the_library_toolbar_is_one_row_at_720_px(cx: &mut gpui::TestAppContext) {
             "resource-search-control",
             "resource-filter",
             "resource-sort",
+            "resource-new",
         ]
         .map(|id| rendered_node(window, id).bounds().center().y)
     });
@@ -217,7 +218,11 @@ fn tab_reaches_search_then_filter_then_sort(cx: &mut gpui::TestAppContext) {
         position("Search skills") < position("Filter"),
         "Tab order: {order:?}"
     );
-    assert!(position("Filter") < position("Sort by Name"), "{order:?}");
+    assert!(position("Filter") < position("Sort: Name"), "{order:?}");
+    assert!(
+        position("Sort: Name") < position("New skill"),
+        "Tab order: {order:?}"
+    );
 }
 
 #[gpui::test]
@@ -324,7 +329,7 @@ fn a_narrow_prompt_editor_goes_back_from_the_keyboard(cx: &mut gpui::TestAppCont
     click("create-first-prompt", cx);
     settle_library(cx);
     let activated = gpui_verify::execute::apply(
-        &Act::Activate(Query::role(RoleName::Button).named("Back to prompts")),
+        &Act::Activate(Query::role(RoleName::Button).named("Back to Prompts")),
         |input| {
             cx.update(|window, cx| input(window, cx))?;
             settle_library(cx);
@@ -434,6 +439,10 @@ fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
     use crate::actions::{ShowDiscover, ShowSkills};
     use desktop_ui::tokens::WINDOW_TOOLBAR_HEIGHT;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
+    // An empty page has no search.
+    library
+        .create_skill("review", "# Review")
+        .unwrap_or_else(|error| panic!("skill: {error}"));
     library
         .create_prompt("Review", "Review the change.")
         .unwrap_or_else(|error| panic!("prompt: {error}"));
@@ -444,30 +453,32 @@ fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
         })
         .unwrap_or_else(|error| panic!("context: {error}"));
     let (_, cx) = open_library(cx, &library);
-    let routes: [(Box<dyn gpui::Action>, &str); 4] = [
-        (Box::new(ShowSkills), "Search skills"),
-        (Box::new(ShowPrompts), "Search prompts"),
-        (Box::new(ShowContexts), "Search contexts"),
-        (Box::new(ShowDiscover), "Search Discover"),
+    // Beside its details a list is too narrow for its search on the name's row: New is there.
+    let routes: [(Box<dyn gpui::Action>, &str, &str); 4] = [
+        (Box::new(ShowSkills), "Search skills", "Search skills"),
+        (Box::new(ShowPrompts), "New prompt", "Search prompts"),
+        (Box::new(ShowContexts), "New context", "Search contexts"),
+        (Box::new(ShowDiscover), "Search Discover", "Search Discover"),
     ];
     let row = px(WINDOW_TOOLBAR_HEIGHT);
     for (width, expected_row) in [(REGULAR, 0.), (COMPACT, 1.)] {
         resize(cx, width);
-        for (action, search) in &routes {
+        for (action, split, stacked) in &routes {
+            let control = if width == REGULAR { split } else { stacked };
             cx.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
             settle_library(cx);
             redraw(cx);
             let bounds = cx.update(|window, _| {
                 gpui_base::test_support::snapshots(window)
                     .into_iter()
-                    .find(|node| node.visible() && node.label() == Some(*search))
-                    .unwrap_or_else(|| panic!("no painted search field {search:?}"))
+                    .find(|node| node.visible() && node.label() == Some(*control))
+                    .unwrap_or_else(|| panic!("no painted control {control:?}"))
                     .bounds()
             });
             let top = row * expected_row;
             assert!(
                 bounds.top() >= top && bounds.bottom() <= top + row,
-                "at {width:?} {search} {bounds:?} is not in toolbar row {expected_row}"
+                "at {width:?} {control} {bounds:?} is not in toolbar row {expected_row}"
             );
         }
     }

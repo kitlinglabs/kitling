@@ -169,7 +169,7 @@ fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
     assert_eq!(dialog_layers(cx), 1, "the review sheet opened at once");
     assert_eq!(
         label_of("review-sheet-reading", cx).as_deref(),
-        Some("Reading 1 of 2 plugins…")
+        Some("Reading 1 of 2 plugins")
     );
     let sheet = view.read_with(cx, |view, cx| {
         view.library
@@ -875,6 +875,10 @@ fn project_team_plugins_banner_shows_only_when_offers_exist_and_dismisses(
         label_of("project-add-team-plugins", cx).as_deref(),
         Some("Add to Codex")
     );
+    // "Project added" has to leave the corner first.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    settle_library(cx);
     click("project-add-team-plugins", cx);
     settle_library(cx);
     assert_eq!(dialog_layers(cx), 1, "clicking Add opens the plugin picker");

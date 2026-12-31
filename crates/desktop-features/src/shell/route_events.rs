@@ -43,7 +43,7 @@ impl KitlingDesktop {
                 self.show_setup(&crate::actions::ShowSetup, window, cx);
             }
             PrimarySidebarEvent::OpenAccount => {
-                self.open_settings_page(SettingsPage::Account, window, cx);
+                self.open_settings_page(SettingsPage::General, window, cx);
             }
             PrimarySidebarEvent::AddSuggestedProject(path) => {
                 self.library.update(cx, |library, cx| {
@@ -142,10 +142,7 @@ impl KitlingDesktop {
             | ResourceCollectionEvent::TurnOffSelected
             | ResourceCollectionEvent::TagFilter(_)
             | ResourceCollectionEvent::RemoveSourceFilter
-            | ResourceCollectionEvent::TagSelected { .. }
-            | ResourceCollectionEvent::SwitchTag { .. }
-            | ResourceCollectionEvent::RenameTag
-            | ResourceCollectionEvent::RemoveTag => {}
+            | ResourceCollectionEvent::TagSelected { .. } => {}
         }
     }
 

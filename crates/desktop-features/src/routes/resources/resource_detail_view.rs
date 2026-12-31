@@ -1,4 +1,4 @@
-//! The Resource detail pane: header, description, and the preview or source body, or, while it
+//! The Resource detail pane: title row, description, and the preview or source body, or, while it
 //! is open, the version history in their place.
 //!
 //! The header, the facts strip, and the preview and source bodies are `RenderOnce` pieces in
@@ -11,6 +11,7 @@
 //! [`ResourceDetailEvent`].
 
 use crate::actions::{CancelEditor, LeaveVersionHistory};
+use crate::features::document_canvas as canvas;
 use crate::features::retry::load_failed;
 use crate::routes::discover::sources::source_folder::SourceTarget;
 use crate::routes::discover::sources::source_presenters::{
@@ -35,11 +36,10 @@ use body::{DetailSummary, PreviewBody, SourceBody};
 use description::ResourceDescriptionSnapshot;
 use desktop_app::resource_edit_session::{ResourceEditSession, ResourceEditStatus};
 use desktop_app::resource_inspector_session::ResourceInspectorSession;
-use desktop_ui::primitives::button::icon_button;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, PAGE_GUTTER, RESOURCE_PANEL_HEADER_HEIGHT};
+use desktop_ui::tokens::LIBRARY_COMPACT_WIDTH;
 use domain::resource::{Resource, ResourceKind};
 use engine::read_models::{ResourceDetail, ShownFiles};
 use gpui::{
@@ -72,7 +72,7 @@ pub(crate) enum ResourceDetailEvent {
     SetUpHarnesses,
     /// The installed-nowhere line's Finish setup, before Setup is confirmed: open Setup.
     FinishSetup,
-    /// The Versions fact, or its menu's Show full history.
+    /// More actions → Version history, or the Versions menu's Show full history.
     ShowVersionHistory,
     /// The Versions menu opened: its published versions are read.
     OpenVersionMenu,
@@ -99,8 +99,8 @@ pub(crate) enum ResourceDetailEvent {
     LeaveVersionHistory,
     /// More actions → Stop updates: stop following the Resource's source.
     StopUpdates,
-    /// The source line's Update: apply the offered update.
-    UpdateSource,
+    /// The source line's "Update available": open Settings → Sources, which updates the source.
+    ShowSources,
     /// The source line's Try again.
     CheckForUpdates,
     /// The source line's Change source folder.
@@ -170,8 +170,6 @@ pub(crate) enum ResourceDetailEvent {
     /// An edited copy in an untrusted Project: Review project opens that Project's page, where
     /// it is trusted, by the line's position among the detail's taken copies.
     ReviewTakenCopyProject(usize),
-    /// A tag chip: open that tag's page, by the tag's position among the Resource's tags.
-    ShowTag(usize),
     /// The inline tag picker: add or remove `tag` on the shown Resource.
     ChangeTag {
         tag: String,
@@ -181,7 +179,7 @@ pub(crate) enum ResourceDetailEvent {
     TurnOff,
     /// More actions → Turn on, or the Off line's Turn on: harnesses load it again.
     TurnOn,
-    /// A Run with line's Copy button, by the line's position: copy what it says to type.
+    /// A command's copy, by its line's position: copy what it says to type.
     CopyRunWith(usize),
     /// More actions → Show in Finder: reveal the Resource's file or bundle directory in Finder.
     ShowInFinder,
@@ -258,6 +256,7 @@ impl DetailDerivations {
             return derived.clone();
         }
         let shared = |lines: Vec<String>| lines.into_iter().map(SharedString::from).collect();
+        let taken_targets = taken_copy_targets(detail);
         let derived = Derived {
             harnesses: available_harnesses(detail).into(),
             run_with: run_with(detail).map(Arc::new),
@@ -275,7 +274,13 @@ impl DetailDerivations {
                         kind,
                     })
                     .collect(),
-                targets: taken_copy_targets(detail).into(),
+                harnesses: detail
+                    .targets
+                    .iter()
+                    .filter(|target| taken_targets.iter().any(|id| id == target.id.as_str()))
+                    .map(|target| target.harness)
+                    .collect(),
+                targets: taken_targets.into(),
             },
             delivery_notes: shared(
                 override_file_lines(detail)
@@ -356,7 +361,7 @@ impl ResourceDetailView {
         {
             let availability = supervisor.harness_availability().clone();
             subscriptions.push(cx.observe(&availability, |_, _, cx| cx.notify()));
-            // The Harnesses row's action follows where Setup is.
+            // The not-delivered chip's action follows where Setup is.
             let stage = desktop_app::setup_stage::SetupStageModel::get(cx);
             subscriptions.push(cx.observe(&stage, |_, _, cx| cx.notify()));
         }
@@ -480,8 +485,7 @@ impl ResourceDetailView {
             heading_focus: self.heading_focus.clone(),
             more_actions_focus: self.more_actions_focus.clone(),
             window_drag: self.window_drag.clone(),
-            compact,
-            kind: resource.kind,
+            back_to: compact.then(|| self.list_name(cx)),
             name: inspector.name().clone(),
             refreshing: route.inspector().refreshing(),
             refresh_failed,
@@ -520,6 +524,22 @@ impl ResourceDetailView {
                 source: None,
             },
         }
+    }
+
+    /// What the list the details came from is called, which a compact back link names: a Project,
+    /// or a kind's page.
+    fn list_name(&self, cx: &App) -> SharedString {
+        let model = self.library_route.read(cx).model();
+        crate::shell::project_menu::selected_project_summary(
+            &model.workspace_selection,
+            model.library_status_read_model.as_deref(),
+        )
+        .map(|project| domain::trust::visible_text(&project.name).into())
+        .or_else(|| {
+            crate::routes::library::library_collection_view::toolbar::page_title(model.kind_filter)
+                .map(SharedString::from)
+        })
+        .unwrap_or_else(|| "Library".into())
     }
 
     /// The followed source's part of More actions: `None` when it follows no source.
@@ -571,7 +591,8 @@ impl ResourceDetailView {
             ),
             (None, Some(outgoing)) => (Arc::clone(outgoing), true),
             (None, None) => {
-                return render_detail_placeholder(session, compact, &self.window_drag, cx);
+                let back_to = compact.then(|| self.list_name(cx));
+                return render_detail_placeholder(session, back_to, &self.window_drag, cx);
             }
         };
 
@@ -585,7 +606,7 @@ impl ResourceDetailView {
             self.tag_popover = None;
         }
         if !stand_in && self.version_history.read(cx).is_open() {
-            return self.render_version_history(&resource.name, resource.kind, compact, cx);
+            return self.render_version_history(&resource.name, compact, cx);
         }
         let mutation_pending = route.detail_mutation_pending(&detail, cx);
         self.mutation_pending = mutation_pending;
@@ -670,15 +691,21 @@ impl ResourceDetailView {
                 .as_ref()
                 .map(|popover| popover.input.clone()),
         };
-        // A kind's own page names the kind; only a mixed list (a Project's All tab) needs Type.
+        // A kind's own page names the kind; only a mixed list (a Project's All tab) needs it here.
         let show_type = self.library_route.read(cx).model().kind_filter
             == crate::routes::library::library_projection::KindFilter::All;
         let facts = facts::FactsStrip {
+            description: ResourceDescriptionSnapshot::capture(
+                &self.inspector,
+                resource.kind,
+                self.expanded_description.as_ref() == Some(&resource.id),
+                cx.weak_entity(),
+                cx,
+            ),
             kind: resource.kind,
             show_type,
             harnesses: derived.harnesses,
             run_with: derived.run_with,
-            versions: route.versions_fact(cx),
             version_picker: route.version_picker_fact(cx),
             tags: resource.tags.clone().into(),
             tag_picker,
@@ -718,13 +745,6 @@ impl ResourceDetailView {
             follow_banner,
             check_banner,
             facts,
-            description: ResourceDescriptionSnapshot::capture(
-                &self.inspector,
-                resource.kind,
-                self.expanded_description.as_ref() == Some(&resource.id),
-                cx.weak_entity(),
-                cx,
-            ),
         };
         let resource_name: SharedString = resource.name.clone().into();
         let body = if editing {
@@ -774,7 +794,7 @@ impl ResourceDetailView {
             .min_w(px(320.))
             .h_full()
             .overflow_hidden()
-            // The open document canvas; the header and the frontmatter band are tinted above it.
+            // One open document canvas, title row included.
             .bg(cx.theme().colors.list)
             .child(header)
             .children(
@@ -876,60 +896,62 @@ fn render_stand_in(panel: impl IntoElement) -> AnyElement {
 }
 
 impl ResourceDetailView {
-    /// Version history in place of the details. It keeps the details' header (wide: back where
-    /// the kind tile sits, the title, close; narrow: back on its own line above the kind tile
-    /// and the title), so moving between them does not shift the panel. "Version history" is the
-    /// title; the Resource's name follows it, muted, and is cut short first. Escape anywhere in
-    /// it returns to the details.
-    fn render_version_history(
-        &self,
-        name: &str,
-        kind: ResourceKind,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    /// Version history in place of the details. It keeps the details' title row (wide: back,
+    /// the title, close; narrow: a back link naming the Resource above the title), so moving
+    /// between them does not shift the panel. "Version history" is the title; wide, the
+    /// Resource's name follows it, muted, and is cut short first. Escape anywhere in it returns
+    /// to the details.
+    fn render_version_history(&self, name: &str, compact: bool, cx: &Context<Self>) -> AnyElement {
         let view = cx.weak_entity();
         let name = SharedString::from(name.to_owned());
-        let back = icon_button(
-            "version-history-back",
-            format!("Back to {name}"),
-            IconName::ArrowLeft,
-            cx,
-        )
-        .on_click(emit_on_click(
-            view.clone(),
-            ResourceDetailEvent::LeaveVersionHistory,
-        ))
-        .into_any_element();
-        let title = h_flex()
-            .flex_1()
-            .min_w_0()
-            .items_end()
-            .gap_2()
-            .child(
-                header::panel_title("version-history-title", VERSION_HISTORY_LABEL.into())
-                    .flex_none()
-                    .w_auto(),
-            )
-            .child(
-                div()
-                    .id("version-history-name")
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(name.clone())
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    // Bottom to bottom, this height puts it on the larger title's baseline.
-                    .line_height(gpui::rems(1.625))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(name.clone()),
-            )
-            .into_any_element();
+        let back_event = emit_on_click(view.clone(), ResourceDetailEvent::LeaveVersionHistory);
+        let title = canvas::canvas_title("version-history-title", VERSION_HISTORY_LABEL)
+            .flex_none()
+            .w_auto();
         let header = if compact {
-            header::compact_panel_header("version-history", back, None, kind, title, cx)
+            canvas::compact_canvas_header(
+                "version-history",
+                canvas::back_link("version-history-back", name.clone(), cx).on_click(back_event),
+            )
+            .child(canvas::canvas_title_row("version-history-compact-identity").child(title))
         } else {
-            header::panel_header("version-history-header", back, title, cx)
+            let back = icon_button(
+                "version-history-back",
+                format!("Back to {name}"),
+                IconName::ArrowLeft,
+                cx,
+            )
+            .ml(px(-canvas::CONTROL_GLYPH_INSET))
+            .on_click(back_event);
+            let identity = h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_end()
+                .gap_2()
+                .child(title)
+                .child(
+                    div()
+                        .id("version-history-name")
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(name.clone())
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        // Bottom to bottom, this height puts it on the larger title's baseline.
+                        .line_height(gpui::rems(1.75))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(name.clone()),
+                );
+            canvas::canvas_header("version-history-header")
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(back)
+                        .child(identity),
+                )
                 .child(header::close_button(&view, cx))
         };
         let header = self
@@ -977,14 +999,35 @@ fn placeholder_message(message: &'static str, cx: &Context<ResourceDetailView>) 
 /// The pane before a detail is shown: loading, the load error, or a prompt to select an item.
 /// A read says it is loading only once it has run past the loading delay, so a fast one never
 /// flashes the message; until then the pane is empty under its close button. The pane fills the
-/// details' width and its header matches theirs, so the close button sits where theirs does.
+/// details' width and its title row matches theirs, so the close button, or the back link to
+/// `back_to` in a compact window, sits where theirs does.
 fn render_detail_placeholder(
     session: &ResourceInspectorSession,
-    compact: bool,
+    back_to: Option<SharedString>,
     window_drag: &WindowDrag,
     cx: &Context<ResourceDetailView>,
 ) -> AnyElement {
     let view = cx.weak_entity();
+    let compact = back_to.is_some();
+    let close = emit_on_click(view.clone(), ResourceDetailEvent::Close);
+    let header = match back_to {
+        Some(list) => canvas::compact_canvas_header(
+            "resource-detail-placeholder",
+            canvas::back_link("back-to-library-loading", list, cx).on_click(close),
+        ),
+        None => canvas::canvas_header("resource-detail-placeholder-header")
+            .justify_end()
+            .child(
+                icon_button(
+                    "close-resource-details-loading",
+                    "Close details",
+                    IconName::Close,
+                    cx,
+                )
+                .mr(px(-canvas::CONTROL_GLYPH_INSET))
+                .on_click(close),
+            ),
+    };
     let content = if session.loading() {
         session.loading_slow().then(|| {
             div()
@@ -1002,7 +1045,7 @@ fn render_detail_placeholder(
                 "resource-detail-load-error",
                 DETAIL_LOAD_FAILED,
                 "resource-detail-retry",
-                emit_on_click(view.clone(), ResourceDetailEvent::RetryDetail),
+                emit_on_click(view, ResourceDetailEvent::RetryDetail),
             )
             .into_any_element(),
         )
@@ -1022,39 +1065,7 @@ fn render_detail_placeholder(
             window_drag.apply(
                 div()
                     .id("resource-detail-placeholder-titlebar")
-                    .flex()
-                    .items_center()
-                    .when(compact, |this| {
-                        this.px(px(PAGE_GUTTER)).justify_start().pt_4().child(
-                            icon_button(
-                                "back-to-library-loading",
-                                "Back to Library",
-                                IconName::ArrowLeft,
-                                cx,
-                            )
-                            .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close)),
-                        )
-                    })
-                    .when(!compact, |this| {
-                        // The details' header, so its close button stays put when they load.
-                        this.px(px(PAGE_GUTTER))
-                            .h(px(RESOURCE_PANEL_HEADER_HEIGHT))
-                            .flex_none()
-                            .justify_end()
-                            .bg(cx.theme().sidebar)
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(
-                                icon_button(
-                                    "close-resource-details-loading",
-                                    "Close details",
-                                    IconName::Close,
-                                    cx,
-                                )
-                                .mr(px(-header::CONTROL_GLYPH_INSET))
-                                .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close)),
-                            )
-                    }),
+                    .child(header),
             ),
         )
         .child(
@@ -1082,7 +1093,7 @@ const fn shows_unsaved_row(status: ResourceEditStatus) -> bool {
 /// One row under the header while an edit is unsaved, saying so; the header's Cancel and Save
 /// act on it.
 fn render_unsaved_row(compact: bool, cx: &Context<ResourceDetailView>) -> impl IntoElement {
-    body::reader_column(compact).flex_none().pb_2().child(
+    canvas::reader_column(compact).flex_none().pb_2().child(
         h_flex()
             .id("resource-unsaved-row")
             .test_support()
@@ -1105,7 +1116,7 @@ fn render_installed_nowhere(
     mutation_pending: bool,
     cx: &Context<ResourceDetailView>,
 ) -> impl IntoElement {
-    body::reader_column(compact).flex_none().pb_2().child(
+    canvas::reader_column(compact).flex_none().pb_2().child(
         h_flex()
             .id("resource-installed-nowhere")
             .flex_wrap()
@@ -1298,11 +1309,8 @@ impl super::ResourceRoute {
                 cx.emit(super::ResourceRouteEvent::LeaveVersionHistory);
             }
             ResourceDetailEvent::StopUpdates => self.stop_source_updates(window, cx),
-            ResourceDetailEvent::UpdateSource => {
-                if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
-                    let discover = self.library.read(cx).services().discover;
-                    discover.update(cx, |flow, cx| flow.update_source(&source_id, cx));
-                }
+            ResourceDetailEvent::ShowSources => {
+                cx.emit(super::ResourceRouteEvent::ShowSources);
             }
             ResourceDetailEvent::AddNewMembers | ResourceDetailEvent::SkipNewMembers => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
@@ -1479,14 +1487,6 @@ impl super::ResourceRoute {
                     .flatten()
                 {
                     cx.emit(super::ResourceRouteEvent::OpenResource(holder));
-                }
-            }
-            ResourceDetailEvent::ShowTag(index) => {
-                if let Some(tag) = self
-                    .selected_detail()
-                    .and_then(|detail| detail.resource.tags.get(index).cloned())
-                {
-                    cx.emit(super::ResourceRouteEvent::ShowTag(tag));
                 }
             }
             ResourceDetailEvent::ChangeTag { tag, add } => {

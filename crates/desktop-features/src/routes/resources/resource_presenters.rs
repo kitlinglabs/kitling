@@ -710,9 +710,10 @@ pub(crate) const REVIEW_PROJECT: &str = "Review project";
 /// The action that shows an unreadable copy in Finder.
 pub(crate) const SHOW_COPY_IN_FINDER: &str = "Show in Finder";
 /// Permissions row text when declined permissions were stripped cleanly.
-pub(crate) const ASKS_BEFORE_RUNNING: &str = "Asks before running";
+pub(crate) const ASKS_BEFORE_RUNNING: &str = "Asks before running tools";
 /// Permissions row text when declined permissions cannot be read or left out, so nothing is sent.
-pub(crate) const PERMISSIONS_UNREADABLE: &str = "Can't be read, so not sent until allowed";
+pub(crate) const PERMISSIONS_UNREADABLE: &str =
+    "Tool permissions can't be read, so not sent until allowed";
 
 /// What the Permissions row shows while the Resource has declined permissions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1063,7 +1064,7 @@ pub(crate) fn taken_copy_keep_mutations(
 
 /// "Codex", "Codex and Cursor", "Claude Code, Codex and Cursor"; "An AI harness" for none.
 /// Up to three harnesses by name, else two and how many others: "Codex, Pi and 10 others".
-pub(super) fn some_harnesses(names: &[&str]) -> String {
+pub(crate) fn some_harnesses(names: &[&str]) -> String {
     match names {
         [first, second, rest @ ..] if rest.len() > 1 => {
             format!("{first}, {second} and {} others", rest.len())

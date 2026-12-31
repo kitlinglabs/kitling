@@ -2,7 +2,6 @@
 //! as a first run on Setup's first step.
 
 use crate::features::harness_install::install_link_label;
-use crate::features::library_file::EXPORT_HINT;
 use crate::features::setup_undo::UNDO_SETUP;
 use crate::routes::settings::harness_presenters::SKILLS_ONLY;
 use crate::routes::setup::setup_review_view::SAME_NAME;
@@ -11,14 +10,13 @@ use crate::routes::setup::setup_view::{
     CHOICES_SAVED, CONTINUE_WITHOUT_ONE, DELIVERING, NONE_FOUND_HEADING, SET_UP, SKIP_FOR_NOW,
 };
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
-use domain::harness::HarnessId;
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    // No harness installed: explains how to install built-ins and offers Library import.
-    let mut first_run = Scenario::new(ScenarioRoute::Setup, "first-run", Seed::fixture())?
-        .expect(Expectation::Present(Query::button(SKIP_FOR_NOW)))
+    // No harness installed: offers the best-known ones, a Library import, and one way on.
+    let first_run = Scenario::new(ScenarioRoute::Setup, "first-run", Seed::fixture())?
+        .expect(Expectation::Absent(Query::button(SKIP_FOR_NOW)))
         .expect(Expectation::Absent(Query::button("Back")))
         .expect(Expectation::Absent(Query::button("Cancel")))
         .expect(Expectation::Present(Query::heading(NONE_FOUND_HEADING)))
@@ -28,19 +26,24 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         ))
         .expect(Expectation::Present(Query::button("Import a Library file")))
         .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Note)).named(EXPORT_HINT),
+            Query::role(RoleName::Link).named(install_link_label("Claude Code")),
+        ))
+        .expect(Expectation::Absent(
+            Query::role(RoleName::Link).named(install_link_label("Amp")),
         ));
-    for harness in HarnessId::BUILT_IN {
-        let name = runtime::harness_catalog::display_name(harness);
-        first_run = first_run.expect(Expectation::Present(
-            Query::role(RoleName::Link).named(install_link_label(name)),
-        ));
-        if harness.is_skills_only() {
-            first_run = first_run.expect(Expectation::Present(
-                Query::role(RoleName::Listitem).named(format!("{name}, {SKILLS_ONLY}")),
-            ));
-        }
-    }
+    // The disclosure lists every built-in one.
+    let first_run_every = Scenario::new(
+        ScenarioRoute::Setup,
+        "first-run-every-harness",
+        Seed::fixture(),
+    )?
+    .act(Act::Click(Query::id("setup-install-more")))
+    .act(Act::ScrollTo(
+        Query::role(RoleName::Link).named(install_link_label("Amp")),
+    ))
+    .expect(Expectation::Present(
+        Query::role(RoleName::Listitem).named(format!("Amp, {SKILLS_ONLY}")),
+    ));
 
     // Continue shows what will change; nothing is saved yet.
     let review = Scenario::new(ScenarioRoute::Setup, "review", Seed::ClaudeCodeInstalled)?
@@ -94,6 +97,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
 
     Ok(vec![
         first_run,
+        first_run_every,
         review,
         review_choice,
         review_compare,
@@ -117,9 +121,9 @@ fn review_questions() -> Result<[Scenario; 2], InvalidScenarioId> {
     .expect(Expectation::Present(Query::name(
         "Codex doesn’t take commands, so Fix Lint and Summarize Diff aren’t added there",
     )))
-    .expect(Expectation::Present(Query::role(RoleName::Radio).named(
-        "~/.agents/skills/release-check, Codex · edited May 6, 2025 · newest",
-    )));
+    .expect(Expectation::Present(
+        Query::role(RoleName::Radio).named("Codex, Edited May 6, 2025, newest"),
+    ));
 
     // The versions can be compared before choosing.
     let compare = || Query::button("See what differs in release-check");
@@ -131,9 +135,12 @@ fn review_questions() -> Result<[Scenario; 2], InvalidScenarioId> {
     .act(Act::Click(
         Query::role(RoleName::Button).with_id("setup-continue"),
     ))
-    .act(Act::ScrollTo(compare()))
-    .act(Act::Click(compare()))
+    // What is under it, so none of it is cut by the footer.
     .act(Act::ScrollTo(Query::id("setup-review-every-file")))
+    .act(Act::Click(compare()))
+    .act(Act::ScrollTo(Query::name(
+        "Added in SKILL.md: Tag, then run the tests.",
+    )))
     .expect(Expectation::Present(
         Query::role(RoleName::Radio).named("Keep both"),
     ))

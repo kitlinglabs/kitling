@@ -209,6 +209,7 @@ fn check_a_resolve_interrupted_after(phase: Checkpoint) -> Result<(), Box<dyn st
     let resolve = UpstreamResolveInput {
         source_id: UpstreamSourceId::try_new(SOURCE)?,
         base_pin: old_pin.clone(),
+        deleted: Vec::new(),
         pin: pin('b', &new_digest)?,
         members: vec![UpstreamResolveMember {
             resource_id: ResourceId::try_new("resource-1")?,
@@ -485,6 +486,7 @@ fn resolve_to(
     Ok(UpstreamResolveInput {
         source_id: UpstreamSourceId::try_new(SOURCE)?,
         base_pin,
+        deleted: Vec::new(),
         pin: pin(commit, &digest)?,
         members: vec![UpstreamResolveMember {
             resource_id: ResourceId::try_new("resource-1")?,

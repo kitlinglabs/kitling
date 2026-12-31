@@ -99,7 +99,7 @@ fn sidebar_button_variant(foreground: Hsla, cx: &App) -> ButtonCustomVariant {
 /// A borderless button whose words read as the muted text around them.
 ///
 /// Transparent at rest, the toolbar's neutral fill on hover, when its words turn to the
-/// foreground. For quiet prompts such as "Add tag…"; a fact's value that opens something
+/// foreground. For quiet prompts such as "Show more"; a fact's value that opens something
 /// ("2 versions, changed 2m ago ›") is a [`quiet_open_button`].
 pub fn quiet_button(id: impl Into<ElementId>, cx: &App) -> Button {
     compact(id).custom(quiet_variant(cx))
@@ -171,22 +171,32 @@ pub fn external_link(
         .tooltip(url)
 }
 
-/// A tag on an item, as a soft pill.
-///
-/// The muted fill with no border, full radius, at metadata scale (`text_xs`, 2 px above and
-/// below its words, 8 px beside them). It opens its tag, so it is a button and takes focus, but
-/// it reads as a label on the item, not an action.
-pub fn tag_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id)
+/// The height of a metadata chip, and of any plain text beside chips.
+pub const CHIP_HEIGHT: f32 = 24.;
+/// A chip's own side padding. A bar that starts with a quiet chip moves out by this much, so
+/// its words, not its invisible box, start on the column's edge.
+pub const CHIP_PADDING: f32 = 8.;
+
+fn chip(button: Button) -> Button {
+    button
         .claim_activation_keys()
-        .secondary()
         .xsmall()
-        .rounded(px(TAG_HEIGHT / 2.))
-        .h(px(TAG_HEIGHT))
-        .px_2()
+        .rounded(px(CHIP_HEIGHT / 2.))
+        .h(px(CHIP_HEIGHT))
+        .px(px(CHIP_PADDING))
 }
 
-const TAG_HEIGHT: f32 = 20.;
+/// A filled pill in a document's metadata bar, at metadata scale (`text_xs`).
+///
+/// For the one or two facts a person acts on most (who has it, what to type).
+pub fn chip_button(id: impl Into<ElementId>) -> Button {
+    chip(Button::new(id).secondary())
+}
+
+/// A [`chip_button`] without its fill until hovered, in muted text, for the quieter facts.
+pub fn quiet_chip_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    chip(Button::new(id).custom(quiet_variant(cx)))
+}
 
 fn compact(id: impl Into<ElementId>) -> Button {
     Button::new(id)
@@ -200,6 +210,8 @@ fn compact(id: impl Into<ElementId>) -> Button {
 pub const REFRESH_ICON_PATH: &str = "ui/refresh-cw.svg";
 pub const DOWNLOAD_ICON_PATH: &str = "ui/download.svg";
 pub const GITHUB_ICON_PATH: &str = "ui/github.svg";
+/// Quick open's glyph. The magnifier is a page's own search.
+pub const QUICK_OPEN_ICON_PATH: &str = "ui/zap.svg";
 
 /// An icon-only toolbar button whose accessible name and tooltip are the same `label`.
 ///
@@ -246,8 +258,8 @@ pub fn sidebar_chrome_button(id: impl Into<ElementId>, cx: &App) -> Button {
     ))
 }
 
-/// A full-width sidebar chrome button that opens a search: a leading search glyph, its label,
-/// and, at the trailing edge, the shortcut that opens it.
+/// A full-width sidebar chrome button that opens Quick open: its glyph, its label, and, at the
+/// trailing edge, the shortcut that opens it.
 ///
 /// A quiet field fill at rest that lifts on hover like the other sidebar chrome, so it reads as
 /// a place to type without being a text field. Callers own `on_click`.
@@ -269,7 +281,7 @@ pub fn sidebar_search_button(
                     .opacity(if theme.mode.is_dark() { 0.07 } else { 0.05 }),
             ),
         )
-        .icon(Icon::new(IconName::Search).xsmall())
+        .icon(Icon::empty().path(QUICK_OPEN_ICON_PATH).xsmall())
         .label(label.clone())
         .child(div().flex_1())
         .when_some(shortcut, |button, shortcut| {

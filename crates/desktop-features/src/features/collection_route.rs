@@ -9,6 +9,7 @@ use gpui::{
 use gpui_base::{ObservedElement, TestSupportExt as _};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName,
+    button::Button,
     input::{Input, InputEvent, InputState},
     resizable::{ResizableState, h_resizable, resizable_panel},
     scroll::ScrollableElement as _,
@@ -68,39 +69,96 @@ pub fn search_field(
 
 pub const COLLECTION_HEADER_HEIGHT: f32 = WINDOW_TOOLBAR_HEIGHT;
 
-/// A list column's top row: the page's name, then its search.
-pub fn search_header(
-    title: &'static str,
-    id: impl Into<ElementId>,
-    search: &Entity<InputState>,
+/// A page toolbar's create button, last on its row. `label` names what it creates ("New skill");
+/// `icon_only`, for a row without room for the words, moves them to the tooltip.
+pub(crate) fn new_button(
+    id: &'static str,
     label: impl Into<SharedString>,
+    icon_only: bool,
+) -> Button {
+    let label = label.into();
+    button(id, ButtonRole::Neutral)
+        .icon(IconName::Plus)
+        .accessibility_label(label.clone())
+        .map(|button| {
+            if icon_only {
+                button.tooltip(label)
+            } else {
+                button.label(label)
+            }
+        })
+}
+
+/// A list column's toolbar: the page's name and how many it lists, its search, and New. Beside
+/// the details the column is too narrow for one row, so the search goes under the name.
+fn list_header(
+    ids: &ListColumnIds,
+    layout: PaneLayout,
+    total: usize,
+    search: &Entity<InputState>,
+    new_item: Button,
     cx: &App,
 ) -> Div {
-    div()
+    let noun = if total == 1 {
+        ids.singular_noun
+    } else {
+        ids.plural_noun
+    };
+    let name = div()
         .flex()
-        .items_center()
-        .gap_3()
         .flex_none()
-        .h(px(COLLECTION_HEADER_HEIGHT))
-        .px(px(PAGE_GUTTER))
-        .border_b_1()
-        .border_color(cx.theme().border)
+        .items_center()
+        .gap_2()
         .child(
             // The page's hidden heading names it for assistive technology.
             div()
                 .id("collection-page-name")
                 .test_support()
-                .flex_none()
                 .text_base()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(title),
+                .child(ids.title),
         )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .child(search_field(id, search, label, cx).w_full()),
-        )
+                .id("collection-count")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(format!("{total} {noun}"))
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(total.to_string()),
+        );
+    let field = search_field(ids.search, search, ids.search_label, cx);
+    let row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .h(px(COLLECTION_HEADER_HEIGHT))
+        .child(name);
+    let header = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .px(px(PAGE_GUTTER))
+        .border_b_1()
+        .border_color(cx.theme().border);
+    match layout {
+        PaneLayout::Split => header
+            .child(row.child(new_item))
+            .child(field.w_full().mb_2()),
+        PaneLayout::Stacked => header.child(
+            row.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .justify_end()
+                    .child(field.flex_1().max_w(px(280.))),
+            )
+            .child(new_item),
+        ),
+    }
 }
 
 /// A band that drags the window as the titlebar would, in a route state with no toolbar.
@@ -165,7 +223,10 @@ pub fn collection_row(
         })
 }
 
-pub const SPLIT_PANES_MIN_WIDTH: f32 = 600.;
+/// The narrowest list column that fits its name, count and New on one row.
+pub(crate) const LIST_COLUMN_MIN_WIDTH: f32 = 264.;
+/// [`LIST_COLUMN_MIN_WIDTH`] beside the narrowest details.
+pub const SPLIT_PANES_MIN_WIDTH: f32 = 644.;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum PaneLayout {
@@ -513,7 +574,8 @@ pub(crate) struct ListColumnIds {
     pub(crate) list: &'static str,
     pub(crate) rows: &'static str,
     pub(crate) load_more: &'static str,
-    pub(crate) load_more_noun: &'static str,
+    pub(crate) singular_noun: &'static str,
+    pub(crate) plural_noun: &'static str,
     pub(crate) key_context: &'static str,
 }
 
@@ -521,6 +583,10 @@ pub(crate) type RenderRowFn<V> = fn(&V, usize, bool, bool, &Context<V>) -> Optio
 
 pub(crate) struct ListColumn<'a, V: 'static, P: QueriedPage> {
     pub(crate) ids: ListColumnIds,
+    pub(crate) layout: PaneLayout,
+    /// How many the page lists, loaded or not.
+    pub(crate) total: usize,
+    pub(crate) new_item: Button,
     pub(crate) window_drag: &'a WindowDrag,
     pub(crate) query: &'a Entity<InputState>,
     pub(crate) collection: &'a PagedQueryCollection<P>,
@@ -548,11 +614,12 @@ pub(crate) fn render_list_column<V: 'static, P: QueriedPage>(
     let focus_index = spec.focus_index;
     let render_row = spec.render_row;
     let list_scroll = spec.scroll.clone();
-    let header = search_header(
-        spec.ids.title,
-        spec.ids.search,
+    let header = list_header(
+        &spec.ids,
+        spec.layout,
+        spec.total,
         spec.query,
-        spec.ids.search_label,
+        spec.new_item,
         cx,
     );
     let rows = uniform_list(
@@ -607,7 +674,7 @@ pub(crate) fn render_list_column<V: 'static, P: QueriedPage>(
         )
         .children(load_more_footer(
             spec.ids.load_more,
-            spec.ids.load_more_noun,
+            spec.ids.plural_noun,
             spec.collection,
             cx.listener(move |this, _, _, cx| load_more(this, cx)),
             cx,

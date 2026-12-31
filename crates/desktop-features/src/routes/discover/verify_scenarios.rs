@@ -30,7 +30,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Tab)).named("Collections"),
             )),
-        // Clicking a skill card opens its detail page with breadcrumbs, trust note, and facts.
+        // Clicking a skill opens its own page: a way back, Install, trust note, and facts.
         Scenario::new(ScenarioRoute::Discover, "skill", Seed::EmptyLibrary)?
             .act(Act::Click(Query::id(
                 "discover-result-repository-vercel-labs/skills/skills/find-skills-open",
@@ -39,7 +39,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::heading("find-skills")))
             .expect(Expectation::Present(Query::button("Install find-skills")))
             .expect(Expectation::Present(Query::id("discover-trust")))
-            .expect(Expectation::Present(Query::id("discover-fact-Installs")))
-            .expect(Expectation::Present(search())),
+            .expect(Expectation::Present(Query::id("discover-detail-numbers")))
+            .expect(Expectation::Absent(search())),
     ])
 }

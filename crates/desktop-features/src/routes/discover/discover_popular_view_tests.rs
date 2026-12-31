@@ -267,7 +267,7 @@ fn a_picks_detail_links_to_its_source(cx: &mut TestAppContext) {
     redraw(&view, cx);
     assert!(
         label_of(cx, "discover-detail-address")
-            .is_some_and(|label| label.starts_with("Open in browser: "))
+            .is_some_and(|label| label.ends_with(", opens in your browser"))
     );
 }
 
@@ -290,14 +290,7 @@ fn a_skills_detail_reads_its_instructions_once(cx: &mut TestAppContext) {
     desktop_ui::press(cx, "enter");
     redraw(&view, cx);
     assert_eq!(reads(&events), 1);
-    assert_eq!(
-        label_of(cx, "discover-fact-Author").as_deref(),
-        Some("Author")
-    );
-    assert!(
-        present(cx, "discover-detail-aside"),
-        "Install and facts at the side"
-    );
+    assert!(present(cx, "discover-detail-numbers"));
     assert!(present(cx, "discover-instructions-loading"));
     picks.update(cx, |picks, cx| picks.receive_instructions(key, None, cx));
     redraw(&view, cx);
@@ -310,6 +303,7 @@ fn a_skills_detail_reads_its_instructions_once(cx: &mut TestAppContext) {
             key,
             Some(runtime::discovery::Instructions {
                 text: "# Title".to_owned(),
+                description: None,
                 shortened: false,
             }),
             cx,

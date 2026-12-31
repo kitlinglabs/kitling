@@ -53,7 +53,23 @@ where
     })
 }
 
-/// A toolbar button that opens a filter or sort menu, labelled with its current choice.
+/// What a sort control says: "Sort: Name".
+pub(crate) fn sort_label(choice: &str) -> String {
+    format!("Sort: {choice}")
+}
+
+/// A toolbar button that opens a sort menu and says what it sorts by. `icon_only`, for a row
+/// without room for the words, needs a tooltip that says it.
+pub(crate) fn sort_button(id: &'static str, choice: &str, icon_only: bool, cx: &App) -> Button {
+    let button = if icon_only {
+        desktop_ui::primitives::button::toolbar_button(id, cx)
+    } else {
+        filter_button(id, sort_label(choice), cx)
+    };
+    button.icon(IconName::SortAscending)
+}
+
+/// A toolbar button that opens a filter menu.
 pub(crate) fn filter_button(
     id: &'static str,
     label: impl Into<gpui::SharedString>,

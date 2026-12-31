@@ -11,7 +11,8 @@ use domain::{
 use engine::canonical_bundle::CanonicalBundle;
 
 use crate::catalog::{
-    TargetArtifact, TargetArtifactFile, keep_as_found, render_shared_source_skill,
+    TargetArtifact, TargetArtifactFile, keep_as_found, render_shared_skill,
+    render_shared_source_skill,
 };
 use crate::filesystem::{
     artifact_files::{canonicalize_parent_preserving_leaf, reject_non_files, validate_shape},
@@ -313,7 +314,17 @@ fn resolve_shared_artifact(
             harnesses.push(source.harness);
         }
     }
-    let rendered = render_shared_source_skill(
+    // A folder under the delivered name is one Kitling delivered (an earlier Library's, say), and
+    // harnesses need the `name` inside to match it.
+    let has_delivered_name = artifact.file_name().is_some_and(|name| {
+        name == crate::delivered_name::delivered_name(resource, target).as_str()
+    });
+    let render_in_place = if has_delivered_name {
+        render_shared_skill
+    } else {
+        render_shared_source_skill
+    };
+    let rendered = render_in_place(
         resource,
         bundle,
         target,

@@ -1149,19 +1149,22 @@ impl SqliteLibraryBackend {
         let kinds = Self::member_kinds(&kind, snapshot)?;
         let library = self.preview_library()?;
         let mut reads = Vec::with_capacity(stored.members.len());
+        let mut deleted = Vec::new();
         for member in &stored.members {
             let stored_kind = self.stored_member_kind(&member.resource_id)?;
-            reads.push((
-                member.resource_id.clone(),
-                self.read_member(
-                    &library,
-                    &kind,
-                    snapshot,
-                    member.upstream_path.as_ref(),
-                    Self::member_kind(&kinds, member.upstream_path.as_ref(), stored_kind),
-                    None,
-                )?,
-            ));
+            let read = self.read_member(
+                &library,
+                &kind,
+                snapshot,
+                member.upstream_path.as_ref(),
+                Self::member_kind(&kinds, member.upstream_path.as_ref(), stored_kind),
+                None,
+            )?;
+            if matches!(read.preview, Err(InstallRefusal::NothingToInstall)) {
+                deleted.push(member.resource_id.clone());
+            } else {
+                reads.push((member.resource_id.clone(), read));
+            }
         }
         reviewed
             .check_members(&previews(reads.iter().map(|(_, read)| read)))
@@ -1213,6 +1216,7 @@ impl SqliteLibraryBackend {
                 base_pin: stored.pin,
                 pin: snapshot.pin(),
                 members,
+                deleted,
                 approved_at_ms: now_ms(),
                 repoint,
             },

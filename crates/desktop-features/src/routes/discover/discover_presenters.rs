@@ -70,8 +70,8 @@ pub(crate) fn follow_label(following: bool, identity: &str) -> String {
     format!("{verb} {}", domain::trust::visible_text(identity))
 }
 
-/// Remove… on a marketplace's page: its plugin sources go from the Library, after asking.
-pub(crate) const REMOVE_MARKETPLACE: &str = "Remove…";
+/// Remove on a marketplace's page: its plugin sources go from the Library, after asking.
+pub(crate) const REMOVE_MARKETPLACE: &str = "Remove";
 
 pub(crate) fn remove_marketplace_label(identity: &str) -> String {
     format!(
@@ -485,8 +485,6 @@ pub(crate) fn show_plugins_label(name: &str) -> String {
 }
 
 pub(crate) const POPULAR: &str = "Popular";
-/// Names the sorts for `VoiceOver`.
-pub(crate) const SORT: &str = "Sort";
 pub(crate) const SORT_TIP: &str = "Sort popular skills";
 pub(crate) const POPULAR_SORTS: [PopularSort; 4] = [
     PopularSort::MostInstalls,
@@ -617,7 +615,6 @@ pub(crate) fn bundle_line(bundle: &Bundle) -> String {
 }
 
 pub(crate) const OPEN_IN_LIBRARY: &str = "Open in Library";
-pub(crate) const IN_LIBRARY: &str = "Installed: it's in your Library.";
 pub(crate) const IN_YOUR_LIBRARY: &str = "In your Library";
 pub(crate) const NAME_IN_LIBRARY: &str =
     "Your Library has a skill with this name. Install asks whether to keep yours or replace it.";
@@ -659,28 +656,10 @@ pub(crate) fn plugin_collection_line(plugins: usize) -> String {
     }
 }
 
-pub(crate) fn bundle_preview(bundle: &Bundle) -> String {
-    const NAMED: usize = 3;
-    let names: Vec<String> = bundle
-        .members
-        .iter()
-        .take(NAMED)
-        .map(|member| visible_text(&member.name))
-        .collect();
-    let more = bundle.members.len().saturating_sub(NAMED);
-    match (names.as_slice(), more) {
-        ([], _) => String::new(),
-        (names, 0) => format!("Includes {}", join_names(names)),
-        (names, more) => format!("Includes {} and {more} more", names.join(", ")),
-    }
-}
-
-pub(crate) fn install_target(harnesses: &[HarnessId]) -> String {
-    if harnesses.is_empty() {
-        "Adds it to your Library.".to_owned()
-    } else {
-        format!("Adds it to {}.", harness_names(harnesses))
-    }
+/// The directory cuts long descriptions short with an ellipsis; `read`, from the instructions
+/// themselves, is whole.
+pub(crate) fn whole_description<'a>(listed: &'a str, read: Option<&'a str>) -> &'a str {
+    read.filter(|_| listed.ends_with('…')).unwrap_or(listed)
 }
 
 pub(crate) fn results_heading(count: usize, query: &str) -> String {
@@ -724,15 +703,8 @@ pub(crate) const fn follow_caption(following: bool) -> &'static str {
     }
 }
 
-pub(crate) fn monogram(name: &str) -> String {
-    name.chars()
-        .find(|c| c.is_alphanumeric())
-        .map_or_default(|c| c.to_uppercase().collect())
-}
-
 pub(crate) fn detail_facts(entry: &DirectoryEntry) -> Vec<(&'static str, String)> {
     [
-        Some(("Author", visible_text(&entry.owner))),
         entry
             .installs
             .map(|installs| ("Installs", compact_count(installs))),
@@ -747,6 +719,20 @@ pub(crate) fn detail_facts(entry: &DirectoryEntry) -> Vec<(&'static str, String)
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// The facts as one line: "4.3M installs, 38.5k stars, Updated weekly, MIT".
+pub(crate) fn facts_line(facts: &[(&'static str, String)]) -> String {
+    facts
+        .iter()
+        .map(|(label, value)| match *label {
+            // Counts are named by what they count; the others say what they are.
+            "Installs" | "Skills" | "Stars" => format!("{value} {}", label.to_lowercase()),
+            "Reviewed" => format!("Reviewed {value}"),
+            _ => value.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(crate) fn without_title(text: &str) -> &str {
@@ -832,36 +818,17 @@ mod popular_tests {
     }
 
     #[test]
-    fn install_names_the_users_apps() {
+    fn only_a_cut_description_gives_way_to_the_whole_one() {
+        let whole = Some("Finds skills when asked.");
         assert_eq!(
-            install_target(&[HarnessId::ClaudeCode, HarnessId::Codex]),
-            "Adds it to Claude Code and Codex."
+            whole_description("Finds skills when…", whole),
+            "Finds skills when asked."
         );
-        assert_eq!(install_target(&[]), "Adds it to your Library.");
-    }
-
-    #[test]
-    fn a_bundle_card_names_its_skills() {
-        let skill = |name: &str| {
-            let mut entry = repository("acme", "kit", "");
-            entry.name = name.to_owned();
-            std::sync::Arc::new(entry)
-        };
-        let mut bundle = Bundle {
-            owner: "acme".into(),
-            repository: "kit".into(),
-            source: repository("acme", "kit", "").source,
-            members: vec![skill("tdd"), skill("prd")],
-        };
-        assert_eq!(bundle_preview(&bundle), "Includes tdd and prd");
-        bundle.members.push(skill("grill"));
-        assert_eq!(bundle_preview(&bundle), "Includes tdd, prd and grill");
-        bundle.members.push(skill("plan"));
-        bundle.members.push(skill("ship"));
         assert_eq!(
-            bundle_preview(&bundle),
-            "Includes tdd, prd, grill and 2 more"
+            whole_description("Finds skills when…", None),
+            "Finds skills when…"
         );
+        assert_eq!(whole_description("Finds skills.", whole), "Finds skills.");
     }
 
     #[test]
@@ -892,10 +859,16 @@ mod popular_tests {
     }
 
     #[test]
-    fn a_tile_shows_the_first_letter() {
-        assert_eq!(monogram("find-skills"), "F");
-        assert_eq!(monogram("@acme/kit"), "A");
-        assert_eq!(monogram("…"), "");
+    fn an_entrys_facts_read_as_one_line() {
+        assert_eq!(
+            facts_line(&[
+                ("Installs", "4.3M".into()),
+                ("Stars", "38.5k".into()),
+                ("Activity", "Updated weekly".into()),
+                ("Licence", "MIT".into()),
+            ]),
+            "4.3M installs, 38.5k stars, Updated weekly, MIT"
+        );
     }
 
     #[test]
@@ -906,7 +879,6 @@ mod popular_tests {
         assert_eq!(
             detail_facts(&entry),
             vec![
-                ("Author", "acme".to_owned()),
                 ("Installs", "4.3M".to_owned()),
                 ("Stars", "1.2k".to_owned()),
                 ("Activity", "Updated weekly".to_owned()),

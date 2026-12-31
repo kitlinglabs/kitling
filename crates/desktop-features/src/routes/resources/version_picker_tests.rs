@@ -210,22 +210,15 @@ fn the_picker_names_the_version_in_use_and_lists_published_versions_newest_first
 }
 
 #[gpui::test]
-fn one_version_keeps_the_button_that_opens_version_history(cx: &mut gpui::TestAppContext) {
+fn one_version_shows_no_chip_and_opens_its_history_from_more_actions(
+    cx: &mut gpui::TestAppContext,
+) {
     check((|| -> TestResult {
         let (_library, _resource_id, _view, cx) = open_skill(1, cx)?;
-        let fact =
-            cx.update(|window, _| desktop_ui::rendered_node(window, "resource-versions-fact"));
-        assert_eq!(fact.role(), Some(gpui::Role::Button));
-        assert_eq!(fact.description(), Some("Version history"));
-        assert!(
-            fact.label()
-                .is_some_and(|label| label.starts_with("1 version")),
-            "{:?}",
-            fact.label()
-        );
-        click("resource-versions-fact", cx);
+        assert!(!rendered("resource-versions-fact", cx), "nothing to choose");
+        click("resource-more-actions", cx);
         settle_library(cx);
-        assert!(menu_labels(cx).is_empty(), "no menu opens");
+        choose("Version history", cx);
         assert!(rendered("version-history", cx));
         assert!(!rendered("restore-undo", cx), "nothing switched");
         Ok(())

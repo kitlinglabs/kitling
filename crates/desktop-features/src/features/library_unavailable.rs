@@ -7,6 +7,7 @@
 //! that helps; a Library that is open elsewhere is waited for, never asked about.
 
 use crate::actions::{CheckForUpdates, RefreshStatus, StartNewLibrary};
+use crate::features::document_canvas::CONTROL_GLYPH_INSET;
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::setup::setup_view::{CONTENT_MAX_WIDTH, brand_row};
 use desktop_app::library_session::{LibraryErrorCause, LibraryOpen};
@@ -364,32 +365,26 @@ impl LibraryUnavailableView {
             .into_any_element()
     }
 
-    fn footer(&self, cx: &Context<Self>) -> AnyElement {
+    fn details_toggle(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let label = if self.details_open {
             "Hide details"
         } else {
             "Show details"
         };
-        h_flex()
-            .id("library-unavailable-footer")
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .py_4()
-            .justify_end()
-            .child(
-                disclosure_button(
-                    "library-unavailable-details-toggle",
-                    label,
-                    self.details_open,
-                    cx,
-                )
-                .track_focus(&self.details_focus)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.details_open = !this.details_open;
-                    cx.notify();
-                })),
+        h_flex().child(
+            disclosure_button(
+                "library-unavailable-details-toggle",
+                label,
+                self.details_open,
+                cx,
             )
-            .into_any_element()
+            .ml(px(-CONTROL_GLYPH_INSET))
+            .track_focus(&self.details_focus)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.details_open = !this.details_open;
+                cx.notify();
+            })),
+        )
     }
 }
 
@@ -454,18 +449,21 @@ impl Render for LibraryUnavailableView {
         frame
             .aria_label(title)
             .child(
-                column
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .pt_10()
-                            .gap_6()
-                            .child(message)
-                            .children(self.actions(screen, cx))
-                            .when(self.details_open, |this| this.child(self.details(cx))),
-                    )
-                    .child(self.footer(cx)),
+                column.child(
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .pt_10()
+                        .gap_6()
+                        .child(message)
+                        .child(
+                            v_flex()
+                                .gap_3()
+                                .children(self.actions(screen, cx))
+                                .child(self.details_toggle(cx))
+                                .when(self.details_open, |this| this.child(self.details(cx))),
+                        ),
+                ),
             )
             .into_any_element()
     }

@@ -129,7 +129,7 @@ Only optional account sign-in (`kitling.app`) is built today. Personal sync and 
 2. Add a `HarnessId` variant in [crates/domain/src/delivery/harness.rs](../../crates/domain/src/delivery/harness.rs) (`BUILT_IN` and `is_skills_only` if applicable). Exhaustive `match`es will guide adding its icon ([harness_icons.rs](../../crates/desktop-features/src/features/harness_icons.rs)). To let Kitling connect it as an MCP client, add an `[mcp_client]` table to the spec ([mcp_client.rs](../../crates/harnesses/src/spec/mcp_client.rs)); no Rust change is needed.
 3. If the harness requires custom file compilation beyond declarative TOML rules, add a `FormatCodec` in [crates/harnesses/src/spec/codec.rs](../../crates/harnesses/src/spec/codec.rs).
 
-Users can also define custom skills-only harnesses in **Settings › Harnesses › Add a harness** or by placing `~/Library/Application Support/Kitling/harnesses/<name>.toml` (`id = "custom:<name>"`).
+Users can also define custom skills-only harnesses in **Settings › Harnesses › Custom harness** or by placing `~/Library/Application Support/Kitling/harnesses/<name>.toml` (`id = "custom:<name>"`).
 
 ### Adding an engine command
 

@@ -272,7 +272,7 @@ fn ask_to_delete_code_review(scenario: Scenario) -> Scenario {
             Query::role(RoleName::Button).named("More actions"),
         ))
         .act(Act::Click(
-            Query::role(RoleName::Menuitem).named("Delete skill…"),
+            Query::role(RoleName::Menuitem).named("Delete skill"),
         ))
 }
 
@@ -373,6 +373,8 @@ fn scenarios_never_see_each_others_home(cx: &TestAppContext) {
         .expect(Expectation::Absent(
             Query::role(RoleName::Checkbox).named("Claude Code"),
         ))
-        .expect(Expectation::Present(Query::button("Continue without one")));
+        .expect(Expectation::Present(Query::button(
+            "Continue without a harness",
+        )));
     assert_passes(&clean, &bench.pristine, cx);
 }

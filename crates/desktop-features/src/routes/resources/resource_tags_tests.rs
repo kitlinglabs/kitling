@@ -1,7 +1,7 @@
 use super::*;
+use crate::routes::library::library_collection_view::ResourceCollectionEvent;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, open_library, redraw, settle_library};
-use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
 
 fn drawn(
@@ -27,38 +27,46 @@ fn listed_tags(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext
     view.read_with(cx, |view, cx| {
         view.library_route
             .read(cx)
-            .shown_tags()
+            .model()
+            .library_status_read_model
             .iter()
+            .flat_map(|status| &status.tags)
             .map(|tag| tag.name.clone())
             .collect()
     })
 }
 
-fn open_tag_page(
+fn filter_by_tag(
     view: &gpui::Entity<KitlingDesktop>,
     name: &str,
     cx: &mut gpui::VisualTestContext,
 ) {
     view.update_in(cx, |view, window, cx| {
-        view.show_tag(name.to_owned(), window, cx);
+        view.resource_route.update(cx, |route, cx| {
+            route.handle_collection_event(
+                &ResourceCollectionEvent::TagFilter(Some(ResourceTagFilter::Tag(name.to_owned()))),
+                window,
+                cx,
+            );
+        });
     });
     settle_library(cx);
 }
 
-fn tag_page(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> Option<String> {
+fn filtered_tag(
+    view: &gpui::Entity<KitlingDesktop>,
+    cx: &gpui::VisualTestContext,
+) -> Option<String> {
     view.read_with(cx, |view, cx| {
-        view.library_route.read(cx).tag_page().map(str::to_owned)
+        view.library_route
+            .read(cx)
+            .filtered_tag()
+            .map(str::to_owned)
     })
 }
 
-fn is_off(library: &TempLibrary, resource_id: &ResourceId) -> bool {
-    storage::library_store::LibraryStore::open(library.path())
-        .and_then(|store| store.is_off(resource_id.as_str()))
-        .unwrap_or_else(|error| panic!("{error}"))
-}
-
 #[gpui::test]
-fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) {
+fn a_tag_and_its_filter_go_with_its_last_member(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let tagged = library
         .create_tagged("Review", ResourceKind::Skill, &["review"])
@@ -69,8 +77,8 @@ fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) 
     let (view, cx) = open_library(cx, &library);
 
     assert_eq!(listed_tags(&view, cx), ["review"]);
-    open_tag_page(&view, "review", cx);
-    assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
+    filter_by_tag(&view, "review", cx);
+    assert_eq!(filtered_tag(&view, cx).as_deref(), Some("review"));
 
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
@@ -90,87 +98,14 @@ fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) 
         "the tag outlived its last member"
     );
     assert_eq!(
-        tag_page(&view, cx),
+        filtered_tag(&view, cx),
         None,
-        "the empty tag's page stayed open"
+        "the list stayed filtered by the empty tag"
     );
 }
 
 #[gpui::test]
-fn a_tag_page_follows_its_rename_once_the_library_has_it(cx: &mut gpui::TestAppContext) {
-    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-    library
-        .create_tagged("Review", ResourceKind::Skill, &["review"])
-        .unwrap_or_else(|error| panic!("{error}"));
-    let (view, cx) = open_library(cx, &library);
-    open_tag_page(&view, "review", cx);
-    let rename = |to: &str, cx: &mut gpui::VisualTestContext| {
-        view.update_in(cx, |view, window, cx| {
-            view.resource_route.update(cx, |route, cx| {
-                let rename = TagRename {
-                    from: "review".to_owned(),
-                    to: to.to_owned(),
-                };
-                route.change_tag_name(rename, window, cx);
-                // Another change's status can land before the rename's.
-                route.leave_vanished_tag_page(cx);
-            });
-        });
-        assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
-        settle_library(cx);
-    };
-
-    // The Library refuses a name without a letter or digit.
-    rename("!!", cx);
-    assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
-    assert!(view.read_with(cx, |view, cx| {
-        view.resource_route.read(cx).tag_rename.is_none()
-    }));
-
-    rename("checks", cx);
-    assert_eq!(listed_tags(&view, cx), ["checks"]);
-    assert_eq!(tag_page(&view, cx).as_deref(), Some("checks"));
-}
-
-#[gpui::test]
-fn a_tag_page_turns_off_only_its_tagged_skills_agents_and_commands(cx: &mut gpui::TestAppContext) {
-    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-    let create = |name: &str, kind: ResourceKind, tags: &[&str]| {
-        library
-            .create_tagged(name, kind, tags)
-            .unwrap_or_else(|error| panic!("{error}"))
-    };
-    let skill = create("Review", ResourceKind::Skill, &["review"]);
-    let agent = create("Reviewer", ResourceKind::Agent, &["review"]);
-    let instruction = create("Conventions", ResourceKind::Instruction, &["review"]);
-    let untagged = create("Plain", ResourceKind::Skill, &[]);
-    let (view, cx) = open_library(cx, &library);
-    open_tag_page(&view, "review", cx);
-    assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
-
-    let turn_off = ["tag-page-turn-off".into()];
-    let button = drawn(&turn_off, cx).unwrap_or_else(|| panic!("the tag page draws no Turn off"));
-    assert_eq!(
-        button.label(),
-        Some("Turn off these 2"),
-        "the Instruction counted"
-    );
-    click(&turn_off, cx);
-
-    assert!(is_off(&library, &skill), "the tagged Skill stayed on");
-    assert!(is_off(&library, &agent), "the tagged Agent stayed on");
-    assert!(
-        !is_off(&library, &instruction),
-        "the Instruction was turned off"
-    );
-    assert!(
-        !is_off(&library, &untagged),
-        "an untagged Skill was turned off"
-    );
-}
-
-#[gpui::test]
-fn a_tag_in_the_details_opens_its_page(cx: &mut gpui::TestAppContext) {
+fn a_tag_in_the_details_is_a_label_that_leaves_the_list_alone(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let resource_id = library
         .create_tagged("Review", ResourceKind::Skill, &["review"])
@@ -184,17 +119,13 @@ fn a_tag_in_the_details_opens_its_page(cx: &mut gpui::TestAppContext) {
         });
     });
     settle_library(cx);
-    assert_eq!(tag_page(&view, cx), None);
 
     let chip = [("resource-tag", 0usize).into()];
-    assert_eq!(
-        drawn(&chip, cx)
-            .unwrap_or_else(|| panic!("the details draw no tag"))
-            .label(),
-        Some("Open tag review")
-    );
+    let tag = drawn(&chip, cx).unwrap_or_else(|| panic!("the details draw no tag"));
+    assert_eq!(tag.label(), Some("review"));
+    assert_ne!(tag.role(), Some(gpui::Role::Button));
     click(&chip, cx);
-    assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
+    assert_eq!(filtered_tag(&view, cx), None);
 }
 
 #[gpui::test]
@@ -217,9 +148,9 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
         "no tags exist before inline tagging"
     );
 
-    // With no tag, the way to the picker is the quiet "Add tag…", named Add tag.
+    // With no tag, the way to the picker is the quiet "+ Tag", named Add tag.
     let trigger = ["resource-detail-tag-trigger".into()];
-    let prompt = drawn(&trigger, cx).unwrap_or_else(|| panic!("the Tags row offers Add tag…"));
+    let prompt = drawn(&trigger, cx).unwrap_or_else(|| panic!("the metadata bar offers + Tag"));
     assert_eq!(prompt.role(), Some(gpui::Role::Button));
     assert_eq!(prompt.label(), Some("Add tag"));
     click(&trigger, cx);
@@ -236,7 +167,7 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
         drawn(&chip, cx)
             .unwrap_or_else(|| panic!("the detail pane shows the newly added tag chip"))
             .label(),
-        Some("Open tag team")
+        Some("team")
     );
     assert_eq!(
         listed_tags(&view, cx),
@@ -244,7 +175,7 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
         "the Library lists the new tag immediately"
     );
     // After a tag, it is the borderless `+`, still named Add tag.
-    let plus = drawn(&trigger, cx).unwrap_or_else(|| panic!("the Tags row keeps its `+`"));
+    let plus = drawn(&trigger, cx).unwrap_or_else(|| panic!("the metadata bar keeps its `+`"));
     assert_eq!(plus.role(), Some(gpui::Role::Button));
     assert_eq!(plus.label(), Some("Add tag"));
 
@@ -301,15 +232,15 @@ fn detail_more_actions_shows_in_finder_and_opens_in_the_persons_editor(
         labels.iter().any(|label| label == "Open in Cursor"),
         "More actions missing Open in Cursor: {labels:?}"
     );
-    // The Versions row opens Version history, so More actions does not repeat it; Delete
-    // names what it deletes.
+    // With one version the metadata bar has no version chip, so More actions is the way to the
+    // history; Delete names what it deletes.
     assert!(
-        !labels.iter().any(|label| label == "Version history"),
-        "More actions repeats Version history: {labels:?}"
+        labels.iter().any(|label| label == "Version history"),
+        "More actions missing Version history: {labels:?}"
     );
     assert!(
-        labels.iter().any(|label| label == "Delete skill…"),
-        "More actions missing Delete skill…: {labels:?}"
+        labels.iter().any(|label| label == "Delete skill"),
+        "More actions missing Delete skill: {labels:?}"
     );
 
     let item = cx.update(|window, _| {

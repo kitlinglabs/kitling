@@ -1,25 +1,20 @@
 //! The parts every Discover page is built from.
 
-use super::discover_presenters::{CardNumber, DISCOVER, Stat, crumb_label, monogram};
-use super::discover_view::{DETAIL_WIDTH, DiscoverView, SourceAddress};
-use desktop_ui::primitives::button::{DOWNLOAD_ICON_PATH, toolbar_button};
+use super::discover_presenters::{CardNumber, DISCOVER, Stat, crumb_label, facts_line};
+use super::discover_view::{DiscoverView, RowText, SourceAddress};
+use crate::features::document_canvas::{canvas_divider, row_hairline};
+use desktop_ui::primitives::button::{
+    CHIP_HEIGHT, DOWNLOAD_ICON_PATH, external_link, toolbar_button,
+};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::selectable_surface::focus_band;
 use desktop_ui::primitives::status::muted_line;
 use desktop_ui::tokens::PAGE_GUTTER;
 use gpui::{AnyElement, App, Context, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 
 const LIST_ROW_HEIGHT: f32 = 56.;
-const ASIDE_WIDTH: f32 = 260.;
-const MAIN_MIN_WIDTH: f32 = 320.;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum TileSize {
-    Card,
-    Page,
-}
 
 pub(super) enum Trust {
     Reviewed,
@@ -32,7 +27,8 @@ pub(super) struct DetailPage {
     pub(super) line: String,
     pub(super) address: Option<SourceAddress>,
     pub(super) control: AnyElement,
-    pub(super) caption: Option<String>,
+    /// What to know before installing it, such as a skill of its name in the Library.
+    pub(super) caption: Option<&'static str>,
     /// `None` once it is installed: the advice is about installing.
     pub(super) trust: Option<Trust>,
     pub(super) facts: Vec<(&'static str, String)>,
@@ -41,24 +37,6 @@ pub(super) struct DetailPage {
 }
 
 impl DiscoverView {
-    pub(super) fn tile(name: &str, size: TileSize, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .map(|this| match size {
-                TileSize::Card => this.size_8().rounded_lg().text_sm(),
-                TileSize::Page => this.size_12().rounded_xl().text_lg(),
-            })
-            .bg(theme.muted)
-            .text_color(theme.muted_foreground)
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(monogram(name))
-            .into_any_element()
-    }
-
     pub(super) fn section_header(
         id: &'static str,
         heading: &'static str,
@@ -95,15 +73,16 @@ impl DiscoverView {
             .test_support()
             .role(Role::Note)
             .aria_label(text)
-            .gap_2()
+            .gap_1p5()
             .items_start()
-            .p_3()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
             .text_xs()
             .text_color(theme.muted_foreground)
-            .child(div().flex_none().pt(px(1.)).child(Icon::new(icon).size_4()))
+            .child(
+                div()
+                    .flex_none()
+                    .pt(px(1.))
+                    .child(Icon::new(icon).size_3p5()),
+            )
             .child(div().flex_1().min_w_0().child(text))
             .into_any_element()
     }
@@ -185,25 +164,18 @@ impl DiscoverView {
     pub(super) fn page_title() -> AnyElement {
         heading("discover-page-heading", DISCOVER, 1)
             .flex_shrink_0()
-            .text_sm()
+            .text_base()
             .font_weight(FontWeight::SEMIBOLD)
             .into_any_element()
     }
 
+    /// Rows as the Library's: no box around them, a hairline between, and a hover that reaches
+    /// the page's edges while the words keep its gutter.
     pub(super) fn row_list(
         id: &'static str,
         rows: impl IntoIterator<Item = AnyElement>,
-        cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
-        let theme = cx.theme();
-        v_flex()
-            .id(id)
-            .w_full()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .overflow_hidden()
-            .children(rows)
+        v_flex().id(id).mx(px(-PAGE_GUTTER)).children(rows)
     }
 
     pub(super) fn stat(number: &CardNumber, cx: &App) -> AnyElement {
@@ -234,6 +206,8 @@ impl DiscoverView {
             .into_any_element()
     }
 
+    /// An item's own page: its name with Install beside it, one line of facts, what it does,
+    /// then its instructions.
     pub(super) fn detail(page: DetailPage, cx: &Context<Self>) -> Vec<AnyElement> {
         let DetailPage {
             name,
@@ -247,124 +221,88 @@ impl DiscoverView {
             status,
             body,
         } = page;
-        let mut fact_rows: Vec<AnyElement> = facts
-            .into_iter()
-            .map(|(label, value)| Self::fact_row(label, value.into_any_element(), cx))
-            .collect();
-        fact_rows.extend(address.map(|address| Self::source_row(address, cx)));
-        let main = v_flex()
-            .id("discover-detail-main")
+        // The address already starts with the owner of a repository.
+        let by = by.filter(|by| {
+            address
+                .as_ref()
+                .is_none_or(|address| !address.text.contains(by.as_str()))
+        });
+        let facts = facts_line(&facts);
+        let summary = h_flex()
+            .id("discover-detail-facts")
             .test_support()
-            .flex_1()
-            .min_w(px(MAIN_MIN_WIDTH))
-            .max_w(px(DETAIL_WIDTH))
-            .gap_4()
-            .child(
-                h_flex()
-                    .gap(px(14.))
-                    .items_center()
-                    .child(Self::tile(&name, TileSize::Page, cx))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .child(Self::heading(name))
-                            .children(by.map(|by| muted_line("discover-detail-by", by, cx))),
-                    ),
-            )
-            .child(div().text_sm().child(line))
-            .children(status)
-            .children(body);
-        let aside = v_flex()
-            .id("discover-detail-aside")
-            .test_support()
-            .role(Role::Complementary)
-            .aria_label("About")
-            .w(px(ASIDE_WIDTH))
-            .flex_none()
-            .gap_4()
-            .child(v_flex().gap_2().items_start().child(control).children(
-                caption.map(|caption| muted_line("discover-install-target", caption, cx)),
-            ))
-            .children(trust.map(|trust| Self::trust_note(&trust, cx)))
-            .when(!fact_rows.is_empty(), |this| {
-                this.child(
-                    v_flex()
-                        .id("discover-detail-facts")
-                        .test_support()
-                        .role(Role::List)
-                        .aria_label("Details")
-                        .gap_2()
-                        .children(fact_rows),
-                )
-            });
+            .role(Role::Group)
+            .aria_label("Details")
+            .flex_wrap()
+            .items_center()
+            .gap_x_4()
+            .min_h(px(CHIP_HEIGHT))
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .children(by.map(|by| muted_line("discover-detail-by", by, cx)))
+            .children(address.map(Self::source_address))
+            .children(
+                (!facts.is_empty()).then(|| muted_line("discover-detail-numbers", facts, cx)),
+            );
         vec![
-            h_flex()
+            v_flex()
                 .id("discover-detail")
                 .w_full()
-                .flex_wrap()
-                .items_start()
-                .gap(px(40.))
-                .child(main)
-                .child(aside)
+                .child(
+                    h_flex()
+                        .id("discover-detail-title")
+                        .min_h(px(DETAIL_TITLE_HEIGHT))
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(div().flex_1().min_w_0().child(Self::heading(name)))
+                        .child(div().flex_none().child(control)),
+                )
+                .child(summary)
+                .children(
+                    caption
+                        .map(|caption| muted_line("discover-install-target", caption, cx).pt_2()),
+                )
+                .child(div().pt_3().text_sm().child(line))
+                .when(trust.is_some() || !status.is_empty(), |this| {
+                    this.child(
+                        v_flex()
+                            .pt_3()
+                            .gap_2()
+                            .children(status)
+                            .children(trust.map(|trust| Self::trust_note(&trust, cx))),
+                    )
+                })
+                .children(body.map(|body| {
+                    v_flex()
+                        .pt_4()
+                        .gap_4()
+                        .child(canvas_divider(cx))
+                        .child(body)
+                }))
                 .into_any_element(),
         ]
     }
 
-    fn source_row(address: SourceAddress, cx: &App) -> AnyElement {
+    fn source_address(address: SourceAddress) -> AnyElement {
         let SourceAddress { text, page } = address;
-        let value = match page {
-            Some(page) => h_flex()
-                .min_w_0()
-                .gap_1()
-                .items_center()
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(cx.theme().muted_foreground)
-                        // The icon says where it goes; the row has room for the rest.
-                        .child(text.strip_prefix("github.com/").unwrap_or(&text).to_owned()),
-                )
-                .child(Self::source_link(
-                    "discover-detail-address",
-                    &text,
-                    page,
-                    cx,
-                ))
+        let shown = text.strip_prefix("github.com/").unwrap_or(&text).to_owned();
+        match page {
+            Some(page) => external_link("discover-detail-address", shown, page.clone())
+                .xsmall()
+                .px_0()
+                .on_click(move |_, _, cx| cx.open_url(&page))
                 .into_any_element(),
             None => div()
                 .id("discover-detail-address")
                 .test_support()
                 .role(Role::Label)
-                .aria_label(text.clone())
+                .aria_label(text)
                 .min_w_0()
                 .truncate()
-                .child(text)
+                .child(shown)
                 .into_any_element(),
-        };
-        Self::fact_row("Source", value, cx)
-    }
-
-    fn fact_row(label: &'static str, value: AnyElement, cx: &App) -> AnyElement {
-        h_flex()
-            .id(SharedString::from(format!("discover-fact-{label}")))
-            .test_support()
-            .role(Role::ListItem)
-            .aria_label(label)
-            .min_w_0()
-            .gap_4()
-            .items_center()
-            .justify_between()
-            .text_sm()
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(label),
-            )
-            .child(h_flex().min_w_0().justify_end().child(value))
-            .into_any_element()
+        }
     }
 
     #[allow(clippy::too_many_arguments)] // The parts every row has, in reading order.
@@ -372,7 +310,7 @@ impl DiscoverView {
         &self,
         id: &str,
         key: &str,
-        text: super::discover_view::RowText,
+        text: RowText,
         first: bool,
         parts: RowParts,
         open: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
@@ -394,13 +332,14 @@ impl DiscoverView {
             .role(Role::Link)
             .aria_label(text.label)
             .when_some(focus, |this, focus| this.track_focus(&focus.tab_stop(true)))
+            .relative()
             .min_w_0()
             .min_h(px(LIST_ROW_HEIGHT))
-            .px_4()
+            .px(px(PAGE_GUTTER))
             .py_2()
             .gap_4()
             .items_center()
-            .when(!first, |this| this.border_t_1().border_color(theme.border))
+            .when(!first, |this| this.child(row_hairline(cx)))
             .cursor_pointer()
             .hover(|style| style.bg(theme.list_hover))
             .focus(|style| style.bg(theme.list_active).shadow(focus_band(cx)))
@@ -423,6 +362,15 @@ impl DiscoverView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(text.name),
                             )
+                            .children(text.sub.map(|sub| {
+                                div()
+                                    .flex_shrink(1.)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(sub)
+                            }))
                             .children(
                                 leading
                                     .into_iter()
@@ -437,7 +385,9 @@ impl DiscoverView {
                             .map(|this| match below {
                                 Some(below) => this.child(below),
                                 None => this
-                                    .child(div().min_w_0().truncate().child(text.line))
+                                    .when(!text.line.is_empty(), |this| {
+                                        this.child(div().min_w_0().truncate().child(text.line))
+                                    })
                                     .children(fit),
                             }),
                     ),
@@ -458,6 +408,9 @@ impl DiscoverView {
             .into_any_element()
     }
 }
+
+/// As tall as a compact document page's title row.
+const DETAIL_TITLE_HEIGHT: f32 = 36.;
 
 #[derive(Default)]
 pub(super) struct RowParts {

@@ -44,8 +44,6 @@ use runtime::sources::GitPreview;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-const SOURCES_PLACE: &str = "Settings → Sources";
-
 /// Who may fetch a row: a source the person typed, or one in their organizations (private,
 /// usually), gets their Git sign-in; a suggestion is fetched anonymously, as Discover fetches
 /// a directory entry. The GitHub token only finds repositories and is never used to fetch one.
@@ -920,10 +918,6 @@ fn source_card(
 }
 
 impl Render for SetupSourcesView {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the step top to bottom: the field, then each group"
-    )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.suggest(window, cx);
         self.start_watching(window, cx);
@@ -1024,13 +1018,6 @@ impl Render for SetupSourcesView {
                         )),
                 )
             })
-            .child(super::setup_view::setup_note(
-                "setup-sources-note",
-                IconName::Info,
-                "",
-                SOURCES_PLACE,
-                cx,
-            ))
     }
 }
 

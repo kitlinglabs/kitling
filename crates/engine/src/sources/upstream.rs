@@ -168,7 +168,8 @@ impl ReviewedUpstream {
                 _ => return Err(InstallReviewError::UnknownChoice(preview.name.clone())),
             }
         }
-        if installed == 0 {
+        // An update whose every member was deleted upstream still moves the source on.
+        if installed == 0 && self.base_pin.is_none() {
             return Err(InstallReviewError::NothingChosen);
         }
         Ok(())
@@ -231,16 +232,26 @@ pub struct UpstreamMemberUpdate {
 }
 
 impl UpstreamMemberUpdate {
+    /// The new version no longer has this member. An update leaves it out: the person keeps
+    /// their copy, still from the source, and the rest updates.
+    #[must_use]
+    pub const fn deleted_upstream(&self) -> bool {
+        matches!(self.incoming, Err(InstallRefusal::NothingToInstall))
+    }
+
     /// Whether the update changes this member: its incoming files cannot be read, or a plan row
-    /// changed upstream.
+    /// changed upstream. One deleted upstream is kept as it is.
     #[must_use]
     pub fn changes(&self) -> bool {
-        self.incoming.is_err()
-            || self
+        match &self.incoming {
+            Err(InstallRefusal::NothingToInstall) => false,
+            Err(_) => true,
+            Ok(_) => self
                 .plan
                 .changes
                 .iter()
-                .any(domain::three_way::ThreeWayChange::changed_upstream)
+                .any(domain::three_way::ThreeWayChange::changed_upstream),
+        }
     }
 }
 
@@ -724,11 +735,14 @@ pub fn resolutions(
 /// The reviews an update carries: every incoming permission answered "Don't allow",
 /// so taking an update never grants trust (approvals are given in the approval review).
 ///
+/// A member deleted upstream has nothing to review.
+///
 /// Storage records a decline only on a path the person never approved: a changed permission on
 /// a path they approved is left unanswered, so it waits in Approvals.
 pub fn declined_reviews(plan: &UpstreamUpdatePlan) -> Result<Vec<ReviewedMember>, InstallRefusal> {
     plan.members
         .iter()
+        .filter(|member| !member.deleted_upstream())
         .map(|member| {
             let incoming = member.incoming.as_ref().map_err(Clone::clone)?;
             Ok(ReviewedMember {

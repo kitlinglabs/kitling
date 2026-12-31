@@ -10,8 +10,9 @@
 
 use crate::actions::{ContinueSetup, SkipSetup};
 use crate::features::harness_icons::icon as harness_icon;
-use crate::features::harness_install::install_link;
+use crate::features::harness_install::install_link_label;
 use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePlacement};
+use crate::features::settings_layout::settings_group;
 use crate::features::setup_undo::{SetupUndoView, SetupUndoneEvent};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::settings::harness_presenters::SKILLS_ONLY;
@@ -26,9 +27,11 @@ use crate::routes::setup::setup_sources::add_plugins_label;
 use crate::routes::setup::setup_sources_view::SetupSourcesView;
 use desktop_app::agent_setup::McpClient;
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress, SetupState};
-use desktop_ui::primitives::button::{ButtonRole, binding_keystroke, button as app_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, binding_keystroke, button as app_button, disclosure_button,
+};
 use desktop_ui::primitives::heading::heading;
-use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
+use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill, focus_band};
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{
     Tone, busy_line, muted_line, plain_status_line, status_line, text_line,
@@ -43,7 +46,7 @@ use gpui::{
 use gpui_base::{Checkbox, TestSupportExt as _};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, button::Button,
-    h_flex, kbd::Kbd, progress::Progress, v_flex,
+    h_flex, kbd::Kbd, progress::Progress, separator::Separator, v_flex,
 };
 
 pub(crate) const SETUP_CONTEXT: &str = "Setup";
@@ -54,7 +57,6 @@ const LOGO_PATH: &str = "brand/kitling-avatar.png";
 pub(crate) const SMALL_LOGO_PATH: &str = "brand/kitling-avatar-128.png";
 const FOX_SIZE: f32 = 88.;
 pub(crate) const CONTENT_MAX_WIDTH: f32 = 960.;
-const HARNESSES_PLACE: &str = "Settings → Harnesses";
 /// The Tools step's note on a first run, before anything has been chosen.
 const NOTHING_CHANGES_YET: &str =
     "You see what will change before Kitling touches any harness folder.";
@@ -65,9 +67,11 @@ pub(crate) const NONE_CHOSEN: &str = "With none chosen, your Library stays in Ki
 pub(crate) const SET_UP: &str = "Set up";
 pub(crate) const NONE_FOUND_HEADING: &str = "No AI harness on this Mac yet";
 const NONE_FOUND_DETAIL: &str =
-    "Install one now or later and open it once. Kitling will offer to deliver your Library to it.";
+    "Install one and open it once. Kitling will offer to deliver your Library to it.";
+/// The harnesses offered first when none is installed; the rest wait behind a disclosure.
+const INSTALLABLE_SHOWN: usize = 4;
 pub(crate) const SKIP_FOR_NOW: &str = "Skip for now";
-pub(crate) const CONTINUE_WITHOUT_ONE: &str = "Continue without one";
+pub(crate) const CONTINUE_WITHOUT_ONE: &str = "Continue without a harness";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SetupEvent {
@@ -112,6 +116,8 @@ pub(crate) struct SetupView {
     focused_step: Option<SetupStep>,
     first_tool_focus: FocusHandle,
     installable: Vec<(HarnessId, Option<&'static str>)>,
+    /// Whether every installable harness shows, not only the first few.
+    every_installable: bool,
     found_none: Option<bool>,
     found_announcement: Option<SharedString>,
     /// Copies are being written to the harnesses, or some wait.
@@ -180,6 +186,7 @@ impl SetupView {
                 .filter(|entry| entry.harness.is_built_in())
                 .map(|entry| (entry.harness, entry.install_url))
                 .collect(),
+            every_installable: false,
             found_none: None,
             found_announcement: None,
             delivering: false,
@@ -549,22 +556,13 @@ impl SetupView {
             // With no harness there is nothing to change yet. On a first run nothing has been
             // chosen, so it says nothing changes until then.
             .when(!finds_none, |this| {
-                this.child(
-                    if choices.chosen.is_empty() && !choices.detected.is_empty() {
-                        note_line("setup-tools-note", IconName::Info, NONE_CHOSEN.into(), cx)
-                            .into_any_element()
-                    } else if first_run {
-                        note_line(
-                            "setup-tools-note",
-                            IconName::Info,
-                            NOTHING_CHANGES_YET.into(),
-                            cx,
-                        )
-                        .into_any_element()
-                    } else {
-                        setup_note("setup-tools-note", IconName::Info, "", HARNESSES_PLACE, cx)
-                            .into_any_element()
-                    },
+                let note = if choices.chosen.is_empty() && !choices.detected.is_empty() {
+                    Some(NONE_CHOSEN)
+                } else {
+                    first_run.then_some(NOTHING_CHANGES_YET)
+                };
+                this.children(
+                    note.map(|note| note_line("setup-tools-note", IconName::Info, note.into(), cx)),
                 )
             })
             .into_any_element()
@@ -636,60 +634,56 @@ impl SetupView {
             .into_any_element()
     }
 
-    fn render_install_list(&self, is_dark: bool, cx: &App) -> AnyElement {
-        // Two columns, so every built-in fits above the footer without scrolling.
-        div()
-            .id("setup-install-list")
-            .test_support()
-            .role(Role::List)
-            .aria_label("AI harnesses Kitling works with")
+    fn render_install_list(&self, is_dark: bool, cx: &Context<Self>) -> AnyElement {
+        let open = self.every_installable;
+        let more = self.installable.len().saturating_sub(INSTALLABLE_SHOWN);
+        let shown = if open {
+            &self.installable[..]
+        } else {
+            &self.installable[..INSTALLABLE_SHOWN.min(self.installable.len())]
+        };
+        let rows = shown
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (harness, url))| {
+                (index > 0)
+                    .then(|| Separator::horizontal().into_any_element())
+                    .into_iter()
+                    .chain([install_row(*harness, *url, is_dark, cx)])
+            });
+        v_flex()
             .w_full()
-            .grid()
-            .grid_cols(2)
-            .gap_1()
-            .children(
-                self.installable
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (harness, url))| {
-                        let name = runtime::harness_catalog::display_name(*harness);
-                        let skills_only = harness.is_skills_only();
-                        h_flex()
-                            .id(("setup-install-row", index))
-                            .test_support()
-                            .role(Role::ListItem)
-                            .aria_label(if skills_only {
-                                format!("{name}, {SKILLS_ONLY}")
-                            } else {
-                                name.to_owned()
-                            })
-                            .min_h(px(38.))
-                            .px_3()
-                            .gap_3()
-                            .items_center()
-                            .rounded(cx.theme().radius_lg)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().colors.list)
-                            .child(mark_tile(harness_icon(*harness, is_dark), cx))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    // Small enough that a skills-only row keeps the height of
-                                    // the others.
-                                    .text_sm()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(name),
-                                    )
-                                    .when(skills_only, |this| this.child(skills_only_label(cx))),
-                            )
-                            .children(url.map(|url| install_link("setup", *harness, url)))
-                    }),
+            .max_w(px(INSTALL_LIST_WIDTH))
+            .gap_2()
+            .items_start()
+            .child(
+                div()
+                    .id("setup-install-list")
+                    .test_support()
+                    .role(Role::List)
+                    .aria_label("AI harnesses Kitling works with")
+                    .w_full()
+                    .child(settings_group("setup-install-rows").children(rows)),
             )
+            .when(more > 0, |this| {
+                this.child(
+                    disclosure_button(
+                        "setup-install-more",
+                        if open {
+                            "Fewer harnesses".to_owned()
+                        } else {
+                            format!("{more} more supported harnesses")
+                        },
+                        open,
+                        cx,
+                    )
+                    .ml_neg_2p5()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.every_installable = !this.every_installable;
+                        cx.notify();
+                    })),
+                )
+            })
             .into_any_element()
     }
 
@@ -825,8 +819,7 @@ impl SetupView {
                         .child(line),
                 )
             })
-            // Undo gives back what is there once every copy is written.
-            .when(!self.delivering && self.undo.read(cx).shows(), |this| {
+            .when(self.undo.read(cx).has_result(), |this| {
                 this.child(div().mt_8().w_full().child(self.undo.clone()))
             })
             .into_any_element()
@@ -875,7 +868,12 @@ impl SetupView {
             step,
             session.awaiting_choices(),
             self.route.read(cx).is_rerun(),
+            finds_none,
         );
+        // Undo gives back what is there once every copy is written.
+        let undo = (step == SetupStep::Ready && !self.delivering)
+            .then(|| SetupUndoView::button(&self.undo, cx))
+            .flatten();
         // Nothing leaves the step once its choices are being saved.
         let saving = self.saving.is_some();
         h_flex()
@@ -891,6 +889,7 @@ impl SetupView {
                 h_flex()
                     .gap_3()
                     .children(exit.map(|exit| self.exit_button(exit, cx)))
+                    .children(undo.map(Styled::ml_neg_2p5))
                     // With no harness on this Mac there were no harnesses to save.
                     .children(saved_note(step).filter(|_| !finds_none).map(|note| {
                         if self.delivering {
@@ -1016,18 +1015,6 @@ impl Render for SetupView {
                     .px(pad_x)
                     .pt_6()
                     .child(div().flex_shrink_0().child(brand_row(cx)))
-                    .when(step == SetupStep::Tools, |this| {
-                        this.child(
-                            div()
-                                .flex_shrink_0()
-                                .mt_2()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(
-                                    "Keep your skills, agents, and commands in one Library across your AI harnesses.",
-                                ),
-                        )
-                    })
                     .child(div().flex_shrink_0().child(step_indicator(step, plan, cx)))
                     .child(
                         div()
@@ -1056,13 +1043,84 @@ enum FooterExit {
     Done,
 }
 
-const fn footer_exit(step: SetupStep, awaiting: bool, rerun: bool) -> Option<FooterExit> {
+const fn footer_exit(
+    step: SetupStep,
+    awaiting: bool,
+    rerun: bool,
+    finds_none: bool,
+) -> Option<FooterExit> {
     match step {
+        // With no harness to choose, Continue without a harness is the way on.
+        SetupStep::Tools if awaiting && finds_none => None,
         SetupStep::Tools | SetupStep::Review if awaiting => Some(FooterExit::SkipForNow),
         SetupStep::Tools | SetupStep::Review if rerun => Some(FooterExit::Cancel),
         SetupStep::Sources | SetupStep::Agents if rerun => Some(FooterExit::Done),
         _ => None,
     }
+}
+
+const INSTALL_LIST_WIDTH: f32 = 520.;
+
+/// A harness not on this Mac: the whole row opens its maker's page.
+fn install_row(
+    harness: HarnessId,
+    url: Option<&'static str>,
+    is_dark: bool,
+    cx: &App,
+) -> AnyElement {
+    let name = runtime::harness_catalog::display_name(harness);
+    let skills_only = harness.is_skills_only();
+    let theme = cx.theme();
+    let row = h_flex()
+        .w_full()
+        .gap_3()
+        .child(harness_icon(harness, is_dark))
+        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(name))
+        .when(skills_only, |this| this.child(skills_only_label(cx)))
+        .when(url.is_some(), |this| {
+            this.child(div().flex_1()).child(
+                gpui_component::Icon::new(IconName::ExternalLink)
+                    .size_3p5()
+                    .text_color(theme.muted_foreground),
+            )
+        });
+    let item = div()
+        .id(SharedString::from(format!(
+            "setup-install-row-{}",
+            harness.wire_value()
+        )))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(if skills_only {
+            format!("{name}, {SKILLS_ONLY}")
+        } else {
+            name.to_owned()
+        })
+        .w_full();
+    let Some(url) = url else {
+        return item.child(row).into_any_element();
+    };
+    item.child(
+        div()
+            .id(SharedString::from(format!(
+                "setup-install-{}",
+                harness.wire_value()
+            )))
+            .test_support()
+            .role(Role::Link)
+            .aria_label(install_link_label(name))
+            .tab_index(0)
+            .mx_neg_2()
+            .px_2()
+            .py_1()
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.list_hover))
+            .focus_visible(|style| style.shadow(focus_band(cx)))
+            .on_click(move |_, _, cx| cx.open_url(url))
+            .child(row),
+    )
+    .into_any_element()
 }
 
 const REVIEW_WITH_CHOICES: &str = "Nothing has changed yet. Only the versions you don’t use are \
@@ -1229,11 +1287,7 @@ pub(crate) fn setup_note(
     cx: &App,
 ) -> impl IntoElement {
     // One muted line, place and all: a bright "Settings → …" would read as a link.
-    let line = if lead.is_empty() {
-        format!("Change any time in {place}.")
-    } else {
-        format!("{lead} Change any time in {place}.")
-    };
+    let line = format!("{lead} Change any time in {place}.");
     note_line(id, icon, line.into(), cx)
 }
 
@@ -1475,8 +1529,10 @@ mod tests {
             // Opened again after a skip: Skip for now still puts it off.
             (Tools, true, true, Some(FooterExit::SkipForNow)),
         ] {
-            assert_eq!(footer_exit(step, awaiting, rerun), exit, "{step:?}");
+            assert_eq!(footer_exit(step, awaiting, rerun, false), exit, "{step:?}");
         }
+        // With no harness found, Continue without a harness is the one way on.
+        assert_eq!(footer_exit(Tools, true, false, true), None);
     }
 
     #[test]

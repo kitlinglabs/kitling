@@ -12,6 +12,7 @@ use crate::features::sidebar::{
 };
 use crate::presenters::{CHOOSE_HARNESSES, FINISH_SETUP};
 use crate::routes::evals::run_strip::{SidebarRun, sidebar_run};
+use crate::routes::library::library_collection_view::page_offers_setup;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
@@ -171,6 +172,8 @@ pub(crate) struct PrimarySidebarView {
     projects: Vec<SidebarProject>,
     suggestions: Vec<SidebarSuggestion>,
     harnesses: SidebarHarnesses,
+    library: Entity<LibrarySessionController>,
+    page_offers_setup: bool,
     setup_stage: Entity<SetupStageModel>,
     eval_runs: Option<(Entity<EvalRuns>, Subscription)>,
     /// Keeps the time left of a going run current; held only while a run goes.
@@ -193,20 +196,26 @@ impl PrimarySidebarView {
         let mut shown = (state.route(), state.sidebar_collapsed());
         // The Help icon shows only whether an update waits, not the download's progress.
         let mut pending = update_pending_label(updater.read(cx).status());
+        let setup_route = library.read(cx).setup_route().clone();
         let mut subscriptions = vec![
-            cx.observe(&shell_state, move |_, state, cx| {
+            cx.observe(&shell_state, move |this: &mut Self, state, cx| {
                 let state = state.read(cx);
                 let current = (state.route(), state.sidebar_collapsed());
                 if current != shown {
                     shown = current;
+                    this.page_offers_setup = this.reads_page_offers_setup(cx);
                     cx.notify();
                 }
             }),
             cx.observe(library_route, |this, route, cx| {
+                this.follow_page_setup(cx);
                 if this.read_library_facts(route.read(cx)) {
                     cx.notify();
                 }
             }),
+            // An empty page also waits for the open, the first scan and any failure to settle.
+            cx.observe(library, |this, _, cx| this.follow_page_setup(cx)),
+            cx.observe(&setup_route, |this, _, cx| this.follow_page_setup(cx)),
             cx.observe(&account_runtime, {
                 let mut attention = {
                     let account = account_runtime.read(cx);
@@ -265,12 +274,15 @@ impl PrimarySidebarView {
             projects: Vec::new(),
             suggestions: Vec::new(),
             harnesses,
+            library: library.clone(),
+            page_offers_setup: false,
             setup_stage,
             eval_runs: None,
             run_time_tick: None,
             _subscriptions: subscriptions,
         };
         this.read_library_facts(library_route.read(cx));
+        this.page_offers_setup = this.reads_page_offers_setup(cx);
         if let Some(handle) = library.read(cx).request_handle(cx) {
             this.follow_eval_runs(&handle, cx);
         }
@@ -498,7 +510,7 @@ impl PrimarySidebarView {
     }
 
     /// Quick open and New, directly below the window's chrome: they reach anything from any
-    /// page, so they sit above the pages rather than on each page's toolbar.
+    /// page, so they sit above the pages.
     fn render_utility_row(root_focus: &FocusHandle, cx: &gpui::App) -> impl IntoElement {
         let search_focus = root_focus.clone();
         h_flex()
@@ -543,7 +555,35 @@ impl PrimarySidebarView {
         let current = Self::read_harnesses(&self.setup_stage, cx);
         if current != self.harnesses {
             self.harnesses = current;
+            self.page_offers_setup = self.reads_page_offers_setup(cx);
             cx.notify();
+        }
+    }
+
+    fn follow_page_setup(&mut self, cx: &mut Context<Self>) {
+        let offers_setup = self.reads_page_offers_setup(cx);
+        if self.page_offers_setup != offers_setup {
+            self.page_offers_setup = offers_setup;
+            cx.notify();
+        }
+    }
+
+    /// Whether the open page's own main button is the one the footer would show, so the footer
+    /// leaves it out.
+    fn reads_page_offers_setup(&self, cx: &App) -> bool {
+        let stage = self.harnesses.stage;
+        if stage == SetupStage::Delivering {
+            return false;
+        }
+        match self.shell_state.read(cx).route() {
+            Route::Usage | Route::Evals | Route::Instructions => true,
+            Route::Skills | Route::Agents | Route::Commands | Route::Project => {
+                let library = self.library.read(cx);
+                !library.startup_in_progress(cx)
+                    && library.library_data_error_kind(cx).is_none()
+                    && page_offers_setup(library.library_route().read(cx), stage, cx)
+            }
+            _ => false,
         }
     }
 
@@ -602,6 +642,29 @@ impl PrimarySidebarView {
                 let _ = sidebar.update(cx, |_, cx| cx.emit(PrimarySidebarEvent::OpenHarnesses));
             })
             .into_any_element()
+    }
+
+    fn render_footer(
+        &self,
+        background: Hsla,
+        root_focus: &FocusHandle,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        h_flex()
+            .id("primary-sidebar-footer")
+            .w_full()
+            .items_center()
+            // No gaps: the buttons' own padding spaces them, and "Choose harnesses" needs the room.
+            .when(!self.page_offers_setup, |this| {
+                this.child(self.render_harnesses_button(background, cx))
+            })
+            .child(
+                h_flex()
+                    .flex_none()
+                    .ml_auto()
+                    .child(self.render_settings_button(root_focus.clone(), cx))
+                    .child(self.render_help_button(root_focus.clone(), cx)),
+            )
     }
 
     /// Settings, as an icon in the footer. While the account needs attention it carries a dot
@@ -885,16 +948,7 @@ impl PrimarySidebarView {
         ];
         let projects = self.render_projects(route, &root_focus, cx);
 
-        let footer = h_flex()
-            .id("primary-sidebar-footer")
-            .w_full()
-            .px_1()
-            .gap_1()
-            .items_center()
-            .child(self.render_harnesses_button(background, cx))
-            .child(div().flex_1())
-            .child(self.render_settings_button(root_focus.clone(), cx))
-            .child(self.render_help_button(root_focus.clone(), cx));
+        let footer = self.render_footer(background, &root_focus, cx);
         // Insights (Discover, Usage, Evals) stay in the scrolling navigation directly below the
         // Library's pages and above Projects, so a growing Project list never strands a route
         // in the footer.
@@ -1117,6 +1171,10 @@ mod tests {
     #[gpui::test]
     fn the_footer_offers_to_finish_setup(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shell_window(cx);
+        // The empty Skills page offers it itself.
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::actions::ShowPrompts), cx);
+        });
         settle(cx);
         let finish = footer_button("primary-nav-finish-setup", cx);
         cx.update(|window, _| {
@@ -1193,7 +1251,7 @@ mod tests {
         settle(cx);
         view.read_with(cx, |view, cx| {
             assert_eq!(view.route(cx), super::Route::Settings);
-            assert_eq!(view.settings_route.read(cx).page(), SettingsPage::Account);
+            assert_eq!(view.settings_route.read(cx).page(), SettingsPage::General);
         });
     }
 

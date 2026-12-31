@@ -1110,7 +1110,7 @@ fn yours(replaced: &[Replaced]) -> String {
 pub(crate) fn undo_words(replaced: &[Replaced], undo: UndoReplace) -> Option<String> {
     match undo {
         UndoReplace::Offered => None,
-        UndoReplace::Undoing => Some(format!("Putting {} back…", yours(replaced))),
+        UndoReplace::Undoing => Some(format!("Putting {} back", yours(replaced))),
         UndoReplace::Done => {
             let are = if replaced.len() == 1 { "is" } else { "are" };
             Some(format!("{} {are} back", yours(replaced)))

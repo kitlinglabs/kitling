@@ -244,7 +244,7 @@ impl Render for NumberedCopiesFooter {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.resolving.is_some();
         let label = if self.resolving == Some(Resolution::Remove) {
-            "Removing…".to_owned()
+            "Removing".to_owned()
         } else {
             remove_label(self.count)
         };

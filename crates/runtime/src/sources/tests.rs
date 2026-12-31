@@ -1247,6 +1247,31 @@ fn a_catalog_moving_a_plugin_to_another_repository_records_the_move() -> TestRes
     Ok(())
 }
 
+#[test]
+fn a_plugin_taken_out_of_its_catalog_is_missing_not_unreachable() -> TestResult {
+    let Some(fixture) =
+        Fixture::new("a_plugin_taken_out_of_its_catalog_is_missing_not_unreachable")?
+    else {
+        return Ok(());
+    };
+    write_market(&fixture, "1.0.0", NOTES)?;
+    fixture.commit("market")?;
+    let (source_id, _) = install_release_tools(&fixture)?;
+    let renamed = MARKET.replace(r#""release-tools""#, r#""tools""#);
+    assert_ne!(renamed, MARKET);
+    fixture.write(".claude-plugin/marketplace.json", &renamed, false)?;
+    fixture.commit("merged into another plugin")?;
+
+    let failure = check(&fixture, &source_id, 10)?
+        .err()
+        .ok_or("no update can be found")?;
+    assert_eq!(
+        failure.kind,
+        engine::upstream::UpdateCheckErrorKind::FolderMissing
+    );
+    Ok(())
+}
+
 fn write_market_plugin_v2(fixture: &Fixture) -> TestResult {
     fixture.write(
         "plugins/release-tools/skills/notes/SKILL.md",

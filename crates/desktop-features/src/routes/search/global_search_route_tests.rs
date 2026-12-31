@@ -526,11 +526,11 @@ fn results_carry_their_display_strings_and_targets(cx: &mut gpui::TestAppContext
         };
         assert_eq!(resource.target, resource_target("described"));
         assert_eq!(resource.name.as_ref(), "Resource described");
-        assert_eq!(resource.detail.as_ref(), "Reviews pull requests");
+        assert_eq!(resource.detail, "Skill");
         assert_eq!(resource.kind, Some(domain::resource::ResourceKind::Skill));
         // Without a description, the detail line names the result's kind.
         assert_eq!(prompt.target, prompt_target("prompt"));
-        assert_eq!(prompt.detail.as_ref(), "Prompt");
+        assert_eq!(prompt.detail, "Prompt");
         assert_eq!(prompt.kind, None);
     });
 }
@@ -661,7 +661,7 @@ fn contexts_list_last_and_name_their_kind(cx: &mut gpui::TestAppContext) {
         let results = route.results();
         let last = results.last().unwrap_or_else(|| panic!("a Context result"));
         assert_eq!(last.name.as_ref(), "Work");
-        assert_eq!(last.detail.as_ref(), "Context");
+        assert_eq!(last.detail, "Context");
     });
 }
 
@@ -718,17 +718,14 @@ fn pages_and_settings_are_found_and_open(cx: &mut gpui::TestAppContext) {
 
     let route = search("theme", cx);
     let found = route.read_with(cx, |route, _| targets(route));
-    assert_eq!(found, [Settings(SettingsPage::Appearance)]);
+    assert_eq!(found, [Settings(SettingsPage::General)]);
     shell.update_in(cx, |shell, window, cx| {
         shell.open_global_search_target(found[0].clone(), window, cx);
     });
     settle_library(cx);
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.route(cx), Route::Settings);
-        assert_eq!(
-            shell.settings_route.read(cx).page(),
-            SettingsPage::Appearance
-        );
+        assert_eq!(shell.settings_route.read(cx).page(), SettingsPage::General);
     });
     shell.update_in(cx, |shell, window, cx| {
         shell.open_global_search_target(Page(Route::Usage), window, cx);

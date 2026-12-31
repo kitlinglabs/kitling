@@ -18,6 +18,7 @@ pub struct Notice {
     body: Option<SharedString>,
     leading: Option<AnyElement>,
     actions: Vec<AnyElement>,
+    slim: bool,
     style: StyleRefinement,
 }
 
@@ -29,6 +30,7 @@ impl Notice {
             body: None,
             leading: None,
             actions: Vec::new(),
+            slim: false,
             style: StyleRefinement::default(),
         }
     }
@@ -37,6 +39,14 @@ impl Notice {
     #[must_use]
     pub fn body(mut self, body: impl Into<SharedString>) -> Self {
         self.body = Some(body.into());
+        self
+    }
+
+    /// One line for a page's header: the body follows the title in the same row, wrapping
+    /// under it only when the page is narrow, on the muted surface without a border.
+    #[must_use]
+    pub const fn slim(mut self) -> Self {
+        self.slim = true;
         self
     }
 
@@ -75,19 +85,23 @@ impl RenderOnce for Notice {
             || self.title.clone(),
             |body| format!("{}. {body}", self.title).into(),
         );
-        let words = v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_0p5()
-            .child(div().text_sm().font_medium().child(self.title))
-            .when_some(self.body, |this, body| {
-                this.child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(body),
-                )
-            });
+        let slim = self.slim;
+        let words = if slim {
+            h_flex().flex_wrap().gap_x_2()
+        } else {
+            v_flex().gap_0p5()
+        }
+        .flex_1()
+        .min_w_0()
+        .child(div().text_sm().font_medium().child(self.title))
+        .when_some(self.body, |this, body| {
+            this.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(body),
+            )
+        });
         h_flex()
             .id(self.id)
             .test_support()
@@ -99,10 +113,14 @@ impl RenderOnce for Notice {
             .justify_between()
             .gap_3()
             .px_3()
-            .py_2()
+            .map(|this| {
+                if slim {
+                    this.py_1()
+                } else {
+                    this.py_2().border_1().border_color(cx.theme().border)
+                }
+            })
             .rounded_lg()
-            .border_1()
-            .border_color(cx.theme().border)
             .bg(cx.theme().secondary)
             .refine_style(&self.style)
             .child(match self.leading {

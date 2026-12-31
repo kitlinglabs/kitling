@@ -245,6 +245,9 @@ pub(crate) struct UsageView {
     pub(super) show_all: BTreeSet<GroupKind>,
     /// The parts of the page folded or opened against how they first show.
     pub(super) toggled: BTreeSet<Fold>,
+    /// Whether every row shows its checkbox: while some are selected, or while the keyboard is
+    /// in use, which has no hover to show the focused one.
+    pub(super) show_checks: bool,
     pub(super) window_drag: desktop_ui::primitives::window_drag::WindowDrag,
     /// A narrow window leaves out the rows' bars and Instructions' harnesses.
     pub(super) width: WindowWidth,
@@ -329,6 +332,7 @@ impl UsageView {
             scroll: ScrollHandle::new(),
             selected: BTreeSet::new(),
             row_actions: None,
+            show_checks: false,
             review: None,
             review_kind: None,
             used_sort: UsedSort::default(),

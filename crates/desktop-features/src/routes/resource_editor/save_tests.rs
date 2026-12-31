@@ -223,7 +223,7 @@ fn a_rename_to_a_taken_name_says_so_once_on_the_name(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn a_new_skill_saved_before_setup_says_it_reaches_no_harness(cx: &mut gpui::TestAppContext) {
+fn a_new_skill_saved_before_setup_shows_no_toast_over_its_details(cx: &mut gpui::TestAppContext) {
     check((|| {
         let library = TempLibrary::new()?;
         let (view, cx) = open_library(cx, &library);
@@ -242,15 +242,11 @@ fn a_new_skill_saved_before_setup_says_it_reaches_no_harness(cx: &mut gpui::Test
                 .filter_map(|node| node.label().map(ToOwned::to_owned))
                 .collect::<Vec<_>>()
         });
-        let saved = labels
-            .iter()
-            .filter(|label| *label == crate::shell::setup_toasts::SAVED_TO_LIBRARY)
-            .count();
-        assert_eq!(saved, 1, "{labels:?}");
         assert!(
-            !labels
-                .iter()
-                .any(|label| label.starts_with("Created in Library")),
+            !labels.iter().any(|label| {
+                label == crate::shell::setup_toasts::SAVED_TO_LIBRARY
+                    || label.starts_with("Created in Library")
+            }),
             "{labels:?}"
         );
         Ok(())

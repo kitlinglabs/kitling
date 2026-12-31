@@ -291,8 +291,8 @@ fn the_instructions_page_shows_the_inline_editor_and_settles_on_leave(
         let length = rendered_node(window, "instruction-length");
         let label = length.label().unwrap_or_default().to_owned();
         assert!(
-            label.starts_with("1 line, ~") && label.ends_with(" idle tokens"),
-            "the footer counts the file's cost: {label}"
+            label.starts_with("1 line, ~") && label.ends_with(" tokens"),
+            "the page counts the file's cost: {label}"
         );
     });
     view.update_in(cx, |view, window, cx| {
@@ -865,7 +865,7 @@ fn full_shell_renders_every_route_with_cached_panes(cx: &mut gpui::TestAppContex
             "the detail pane shows the loaded detail"
         );
     });
-    for page in SettingsPage::all() {
+    for page in SettingsPage::ALL {
         view.update_in(cx, |view, window, cx| {
             view.settings_route
                 .update(cx, |route, cx| route.set_page(page, cx));
@@ -878,8 +878,6 @@ fn full_shell_renders_every_route_with_cached_panes(cx: &mut gpui::TestAppContex
             SettingsPage::Agents => "settings-nav-agents",
             SettingsPage::Evals => "settings-nav-evals",
             SettingsPage::Sources => "settings-nav-sources",
-            SettingsPage::Appearance => "settings-nav-appearance",
-            SettingsPage::Account => "settings-nav-account",
             SettingsPage::About => "settings-nav-about",
         };
         assert_eq!(sidebar_item_selected(id, cx), Some(true), "{page:?}");
@@ -1306,6 +1304,7 @@ fn settings_general_run_setup_again_dispatches_show_setup(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn setup_set_up_later_dispatches_skip_setup(cx: &mut gpui::TestAppContext) {
+    let (installed, handle) = harness_appears_later(cx);
     let (shell, probe, cx) = mount(cx, Route::Skills, 0, SetupActionProbe::new);
     shell.update_in(cx, |view, window, cx| {
         // A first run: its first step, still waiting for the choices.
@@ -1316,6 +1315,8 @@ fn setup_set_up_later_dispatches_skip_setup(cx: &mut gpui::TestAppContext) {
         });
         view.set_route(Route::Setup, window, cx);
     });
+    // With no harness there is only Continue without a harness.
+    install_claude_code(&installed, &handle, cx);
     click_debug_element("setup-skip", cx);
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -2251,7 +2252,7 @@ fn primary_sidebar_events_reach_the_shell(cx: &mut gpui::TestAppContext) {
     emit(PrimarySidebarEvent::OpenAccount, cx);
     view.read_with(cx, |view, cx| {
         assert_eq!(view.route(cx), Route::Settings);
-        assert_eq!(view.settings_route.read(cx).page(), SettingsPage::Account);
+        assert_eq!(view.settings_route.read(cx).page(), SettingsPage::General);
     });
 }
 
@@ -3217,6 +3218,10 @@ fn find_focuses_the_library_filter(cx: &mut gpui::TestAppContext) {
             "Cancel settles the New resource editor"
         );
     });
+    view.update(cx, |view, cx| {
+        seed_resource_page(view, 1, cx).unwrap_or_else(|error| panic!("seeding failed: {error}"));
+    });
+    settle(cx);
     cx.update(|window, cx| {
         view.focus_handle(cx).focus(window, cx);
         window.dispatch_action(Box::new(crate::actions::FocusSearch), cx);
@@ -3476,6 +3481,9 @@ fn a_harness_installed_during_setup_replaces_the_install_list(cx: &mut gpui::Tes
     settle(cx);
     cx.update(|window, _| {
         rendered_node(window, "setup-install-list");
+    });
+    crate::test_harness::click("setup-install-more", cx);
+    cx.update(|window, _| {
         for harness in domain::harness::HarnessId::BUILT_IN {
             rendered_node(
                 window,

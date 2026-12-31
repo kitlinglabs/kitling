@@ -1,16 +1,15 @@
 //! The `RenderOnce` pieces of the Resource editor body.
 
+use crate::features::menu::checked_items;
 use crate::features::resource_components::kind_label;
 use crate::features::resource_components::resource_kind_icon;
-use crate::routes::library::library_projection::kind_index;
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::EditorSurface;
 use crate::routes::resource_editor::state::{ResourceEditorState, invocation_line};
 use crate::routes::settings::settings_route::HeldNavigation;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
-use desktop_ui::primitives::button::{disclosure_button, quiet_open_button};
-use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::sheet_window::{
     grouped_form_divider, grouped_form_row, grouped_form_section,
 };
@@ -19,7 +18,6 @@ use domain::resource::ResourceKind;
 use gpui::{
     App, Entity, Focusable as _, IntoElement, Role, SharedString, Window, div, prelude::*, px,
 };
-use gpui_base::Radio;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     alert::Alert,
@@ -27,6 +25,7 @@ use gpui_component::{
     checkbox::Checkbox,
     form, h_flex,
     input::{Input, Textarea},
+    menu::{DropdownMenu as _, PopupMenuItem},
     tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
@@ -113,43 +112,6 @@ pub(super) fn render_editor_input(
         .into_any_element()
 }
 
-pub(super) fn render_editor_kind(
-    view: &Entity<ResourceEditorController>,
-    selected_kind: ResourceKind,
-    disabled: bool,
-    label: &'static str,
-    kind: ResourceKind,
-    cx: &App,
-) -> Radio {
-    let selected = selected_kind == kind;
-    let icon = Icon::new(resource_kind_icon(kind))
-        .size_4()
-        .when(selected, |this| {
-            this.text_color(cx.theme().accent_foreground)
-        });
-    let view = view.clone();
-    segmented_choice(
-        ("editor-kind", kind_index(kind)),
-        label,
-        selected,
-        disabled,
-        cx,
-    )
-    .h_8()
-    .px_3()
-    .flex()
-    .items_center()
-    .text_sm()
-    .on_change(move |_, _, window, cx| {
-        view.update(cx, |this, cx| {
-            this.choose_create_kind(kind, window, cx);
-        });
-    })
-    .gap_2()
-    .child(icon)
-    .child(label)
-}
-
 fn render_locked_type_field(kind: ResourceKind, cx: &App) -> gpui::AnyElement {
     div()
         .flex()
@@ -186,75 +148,67 @@ fn render_locked_type_field(kind: ResourceKind, cx: &App) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// Prompt and Context sit outside the kinds' radio group so its arrow keys, which choose as
-/// they move, never leave the sheet.
-fn render_create_kind_switcher(
+/// The create sheet's header: "New" and the kind, whose menu also hands over to the Prompt and
+/// Context pages.
+pub(super) fn create_header(
     view: &Entity<ResourceEditorController>,
-    selected_kind: ResourceKind,
-    disabled: bool,
-    project: Option<String>,
     cx: &App,
-) -> impl IntoElement {
-    let elsewhere =
-        |id: &'static str, label: &'static str, accessible: &'static str, held: HeldNavigation| {
-            let view = view.clone();
-            quiet_open_button(id, label, cx)
-                .accessibility_label(accessible)
-                .disabled(disabled)
-                .on_click(move |_, window, cx| {
-                    let held = held.clone();
-                    view.update(cx, |this, cx| this.create_elsewhere(held, window, cx));
-                })
-        };
+) -> impl IntoElement + use<> {
+    let controller = view.read(cx);
+    let editor = controller.state.read(cx);
+    let selected = editor.kind();
+    let project = controller.create_project_name(cx);
+    let menu_view = view.clone();
     h_flex()
         .w_full()
         .items_center()
-        .justify_between()
-        .gap_3()
+        .gap_2()
+        .child(div().flex_none().text_base().font_semibold().child("New"))
         .child(
-            // Prompt and Context wrap together under the four kinds when the sheet is too narrow.
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    segmented_radio_group("editor-kind-group", "Type", cx).children(
+            app_button("create-resource-kind", ButtonRole::Neutral)
+                .icon(Icon::new(resource_kind_icon(selected)))
+                .label(kind_label(selected))
+                .accessibility_label(format!("{}, Type", kind_label(selected)))
+                .dropdown_caret(true)
+                .disabled(editor.authoring.is_saving())
+                .dropdown_menu(move |menu, _, _| {
+                    let choose = menu_view.clone();
+                    let menu = checked_items(
+                        menu,
                         [
-                            ("Skill", ResourceKind::Skill),
-                            ("Agent", ResourceKind::Agent),
-                            ("Command", ResourceKind::Command),
-                            ("Instruction", ResourceKind::Instruction),
-                        ]
-                        .map(|(label, kind)| {
-                            render_editor_kind(view, selected_kind, disabled, label, kind, cx)
-                        }),
-                    ),
-                )
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_2()
-                        .child(elsewhere(
-                            "editor-kind-prompt",
-                            "Prompt",
-                            "New Prompt",
-                            HeldNavigation::NewPrompt,
-                        ))
-                        .child(elsewhere(
-                            "editor-kind-context",
-                            "Context",
-                            "New Context",
-                            HeldNavigation::NewContext,
-                        )),
-                ),
+                            ResourceKind::Skill,
+                            ResourceKind::Agent,
+                            ResourceKind::Command,
+                            ResourceKind::Instruction,
+                        ],
+                        |kind| *kind == selected,
+                        |kind| kind_label(*kind),
+                        move |kind, window, cx| {
+                            choose.update(cx, |this, cx| {
+                                this.choose_create_kind(kind, window, cx);
+                            });
+                        },
+                    )
+                    .separator();
+                    [
+                        ("Prompt", HeldNavigation::NewPrompt),
+                        ("Context", HeldNavigation::NewContext),
+                    ]
+                    .into_iter()
+                    .fold(menu, |menu, (label, held)| {
+                        let view = menu_view.clone();
+                        menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                            let held = held.clone();
+                            view.update(cx, |this, cx| this.create_elsewhere(held, window, cx));
+                        }))
+                    })
+                }),
         )
         .when_some(project, |this, project| {
             this.child(
                 div()
                     .id("create-resource-project")
+                    .ml_auto()
                     .flex_none()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
@@ -492,13 +446,6 @@ fn render_create_fields(
         .w_full()
         .flex_shrink_0()
         .gap_3()
-        .child(render_create_kind_switcher(
-            view,
-            kind,
-            mutation_busy,
-            controller.create_project_name(cx),
-            cx,
-        ))
         .child(name_field(editor, true, invocation, mutation_busy, cx))
         .when_some(editor.error.clone(), |this, error| {
             this.child(Alert::error("resource-editor-error", error))

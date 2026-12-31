@@ -1049,7 +1049,7 @@ mod tests {
         assert!(friendly.starts_with("Last checked "), "{friendly}");
         assert!(friendly.contains(" at "), "{friendly}");
         assert!(!friendly.contains("13:58:00.000"), "{friendly}");
-        assert_eq!(settings_last_checked_label("Checking…"), "Checking…");
+        assert_eq!(settings_last_checked_label("Checking"), "Checking");
     }
 
     #[test]

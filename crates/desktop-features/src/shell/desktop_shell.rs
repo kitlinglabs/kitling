@@ -662,6 +662,13 @@ impl KitlingDesktop {
             ResourceRouteEvent::LeaveVersionHistory => {
                 self.leave_version_history(window, cx);
             }
+            ResourceRouteEvent::ShowSources => {
+                self.open_settings_page(
+                    crate::shell::navigation::SettingsPage::Sources,
+                    window,
+                    cx,
+                );
+            }
             ResourceRouteEvent::ManageHarnesses => {
                 self.open_settings_page(
                     crate::shell::navigation::SettingsPage::Harnesses,
@@ -698,7 +705,6 @@ impl KitlingDesktop {
             ResourceRouteEvent::OpenResource(resource_id) => {
                 self.open_resource(resource_id.clone(), window, cx);
             }
-            ResourceRouteEvent::ShowTag(tag) => self.show_tag(tag.clone(), window, cx),
             ResourceRouteEvent::DetailLoaded => {
                 self.follow_detail_to_its_page(window, cx);
                 self.edit_if_waiting(window, cx);

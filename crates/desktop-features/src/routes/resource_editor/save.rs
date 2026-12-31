@@ -455,16 +455,13 @@ impl ResourceEditorController {
                     cx,
                 );
             }
-            // A new Resource before Setup is confirmed reaches no harness.
+            // A new Resource that reaches no harness yet says so in its details, which open now.
             Some(SaveCompletionNotice::Success(_))
                 if create_context.is_some()
                     && desktop_app::setup_stage::SetupStageModel::get(cx)
                         .read(cx)
                         .stage()
-                        == desktop_app::setup_stage::SetupStage::NotSetUp =>
-            {
-                crate::shell::setup_toasts::show_not_delivered(window, cx);
-            }
+                        != desktop_app::setup_stage::SetupStage::Delivering => {}
             Some(SaveCompletionNotice::Success(message)) => {
                 crate::shell::native_sheet::push_host_notification(
                     window,

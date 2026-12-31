@@ -1,8 +1,9 @@
-//! The detail's Run with row: what a person types to run a Resource in each harness it reaches.
+//! What a person types to run a Resource in each harness it reaches: the details' command chip
+//! and the commands in its harnesses popover.
 //!
 //! One line for each thing to type, exactly as it is typed: `/deploy` for Claude Code and Cursor,
 //! `$deploy` for Codex, `/cloudflare:agents-sdk` from a plugin Claude Code loads itself. Claude
-//! Code's line comes first. An Agent's row is "Agent name", the same everywhere.
+//! Code's line comes first. An Agent has an "Agent name", the same everywhere.
 
 use domain::harness::HarnessId;
 use domain::installation::{HarnessTarget, InstallationStatus};
@@ -12,31 +13,31 @@ use gpui::SharedString;
 
 pub(crate) const RUN_WITH: &str = "Run with";
 pub(crate) const AGENT_NAME: &str = "Agent name";
-pub(crate) const NOT_DELIVERED: &str = "Not delivered to any harness";
+pub(crate) const NOT_DELIVERED: &str = "Not delivered yet";
 pub(crate) const AGENT_HINT: &str = "Mention it by name or let the model hand work to it.";
 
-/// The Run with row of a Skill, Agent or Command.
+/// How a Skill, Agent or Command is run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RunWith {
     /// [`RUN_WITH`], or [`AGENT_NAME`] for an Agent.
     pub(crate) label: &'static str,
     /// Claude Code's line first, then the other harnesses'. Empty: no harness gets it, and the
-    /// row says [`NOT_DELIVERED`].
+    /// details say [`NOT_DELIVERED`].
     pub(crate) lines: Vec<RunWithLine>,
-    /// Under the lines: which harnesses load a Skill only by themselves, or [`AGENT_HINT`].
+    /// Which harnesses load a Skill only by themselves, or [`AGENT_HINT`].
     pub(crate) hint: Option<SharedString>,
 }
 
-/// One thing to type, its copy button's name, and who takes it.
+/// One thing to type, and who takes it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RunWithLine {
     /// What Copy copies, whole: `/deploy`, `$deploy`, `/skill:deploy`.
     pub(crate) text: SharedString,
-    /// "Claude Code and Cursor", "Claude Code, from plugin cloudflare", with ", in <project>"
-    /// for a Project's copy.
-    pub(crate) who: SharedString,
-    /// The copy button's accessible name: "Copy the command for Codex".
-    pub(crate) copy_label: SharedString,
+    /// "from plugin cloudflare", "in <project>" for a Project's copy, or both; `None` for
+    /// Kitling's copy at user scope.
+    pub(crate) place: Option<SharedString>,
+    /// The harnesses that run this command, in display order.
+    pub(crate) harnesses: Vec<HarnessId>,
 }
 
 /// One harness that has the Resource, and the name it has it under.
@@ -81,24 +82,23 @@ pub(crate) fn run_with(detail: &ResourceDetail) -> Option<RunWith> {
         )
     });
     let mut groups: Vec<Group<'_>> = Vec::new();
-    let mut automatic: Vec<&str> = Vec::new();
+    let mut automatic: Vec<HarnessId> = Vec::new();
     for reach in &reaches {
-        let harness = runtime::harness_catalog::display_name(reach.harness);
         let Some(text) = reach.typed(kind) else {
-            if !automatic.contains(&harness) {
-                automatic.push(harness);
+            if !automatic.contains(&reach.harness) {
+                automatic.push(reach.harness);
             }
             continue;
         };
         match groups.iter_mut().find(|group| {
             group.text == text && group.project == reach.project && group.plugin == reach.plugin
         }) {
-            Some(group) => group.harnesses.push(harness),
+            Some(group) => group.harnesses.push(reach.harness),
             None => groups.push(Group {
                 text,
                 project: reach.project,
                 plugin: reach.plugin,
-                harnesses: vec![harness],
+                harnesses: vec![reach.harness],
             }),
         }
     }
@@ -115,7 +115,9 @@ pub(crate) fn run_with(detail: &ResourceDetail) -> Option<RunWith> {
     }
     let hint = match kind {
         ResourceKind::Agent if !groups.is_empty() => Some(AGENT_HINT.into()),
-        ResourceKind::Skill if !automatic.is_empty() => Some(automatic_hint(&automatic).into()),
+        ResourceKind::Skill if !automatic.is_empty() => {
+            Some(automatic_hint(&names(&automatic)).into())
+        }
         _ => None,
     };
     Some(RunWith {
@@ -124,7 +126,7 @@ pub(crate) fn run_with(detail: &ResourceDetail) -> Option<RunWith> {
         } else {
             RUN_WITH
         },
-        lines: groups.iter().map(|group| group.line(kind)).collect(),
+        lines: groups.iter().map(Group::line).collect(),
         hint,
     })
 }
@@ -313,31 +315,28 @@ struct Group<'a> {
     text: String,
     project: Option<&'a str>,
     plugin: Option<&'a str>,
-    harnesses: Vec<&'static str>,
+    harnesses: Vec<HarnessId>,
+}
+
+fn names(harnesses: &[HarnessId]) -> Vec<&'static str> {
+    harnesses
+        .iter()
+        .map(|harness| runtime::harness_catalog::display_name(*harness))
+        .collect()
 }
 
 impl Group<'_> {
-    fn line(&self, kind: ResourceKind) -> RunWithLine {
-        let harnesses = super::resource_presenters::some_harnesses(&self.harnesses);
-        let what = if kind == ResourceKind::Agent {
-            "agent name"
-        } else {
-            "command"
+    fn line(&self) -> RunWithLine {
+        let place = match (self.plugin, self.project) {
+            (Some(plugin), Some(project)) => Some(format!("from plugin {plugin}, in {project}")),
+            (Some(plugin), None) => Some(format!("from plugin {plugin}")),
+            (None, Some(project)) => Some(format!("in {project}")),
+            (None, None) => None,
         };
-        let copy_label = format!("Copy the {what} for {harnesses}");
-        let mut who = harnesses;
-        if let Some(plugin) = self.plugin {
-            who.push_str(", from plugin ");
-            who.push_str(plugin);
-        }
-        if let Some(project) = self.project {
-            who.push_str(", in ");
-            who.push_str(project);
-        }
         RunWithLine {
             text: self.text.clone().into(),
-            who: who.into(),
-            copy_label: copy_label.into(),
+            place: place.map(SharedString::from),
+            harnesses: self.harnesses.clone(),
         }
     }
 }

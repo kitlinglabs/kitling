@@ -9,18 +9,16 @@
 use crate::routes::library::library_presenters::{
     ResourceListPresentation, resource_grid_row_count, resource_list_label,
 };
+use crate::routes::library::library_presenters::{SetupEmptyState, setup_empty_state};
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_route::project_library_route_resources;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::library_status::{LibraryDataErrorBanner, refresh_failure_copy};
-use crate::routes::library::project_page_header::{
-    ProjectKinds, project_tabs, render_project_page_header,
-};
-use crate::routes::library::tag_page_header::render_tag_page_header;
+use crate::routes::library::project_page_header::{project_tabs, render_project_canvas};
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::selection::{SelectedResource, Selection};
-use crate::shell::project_menu::{selected_project_menu, selected_project_summary};
+use crate::shell::project_menu::selected_project_summary;
 use crate::shell::shell_state::ShellState;
 use crate::{
     actions::ImportResource, actions::NewResource, actions::OpenSelectedResource,
@@ -30,7 +28,7 @@ use crate::{
 };
 use desktop_app::library_status::LibraryDataErrorKind;
 use desktop_app::preferences::LibraryLayout;
-use desktop_app::setup_stage::SetupStageModel;
+use desktop_app::setup_stage::{SetupStage, SetupStageModel};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button, keyshortcut};
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
@@ -132,11 +130,6 @@ pub(crate) enum ResourceCollectionEvent {
         tag: String,
         add: bool,
     },
-    SwitchTag {
-        turn_on: bool,
-    },
-    RenameTag,
-    RemoveTag,
     RowAction(ResourceRowAction),
 }
 
@@ -240,6 +233,44 @@ pub(crate) struct ResourceCollectionView {
 
 impl EventEmitter<ResourceCollectionEvent> for ResourceCollectionView {}
 
+/// The kind of a single-kind page of the whole Library (not a Project's).
+fn page_kind(route: &LibraryRoute, on_project_page: bool) -> Option<ResourceKind> {
+    (!on_project_page)
+        .then(|| route.model().kind_filter.resource_kind())
+        .flatten()
+}
+
+fn nothing_on_page(route: &LibraryRoute, view: &ResourceListView, cx: &App) -> bool {
+    let model = route.model();
+    library_is_genuinely_empty(
+        view,
+        model.harness_filter.is_some()
+            || model.only_off
+            || model.tag_filter.is_some()
+            || model.source_filter.is_some(),
+        model.search.read(cx).value().as_ref(),
+    )
+}
+
+/// Whether the page `route` shows is empty and offers Finish setup as its main button.
+pub(crate) fn page_offers_setup(route: &LibraryRoute, stage: SetupStage, cx: &App) -> bool {
+    let on_project_page = selected_project_summary(
+        &route.model().workspace_selection,
+        route.model().library_status_read_model.as_deref(),
+    )
+    .is_some();
+    let empty = nothing_on_page(route, &project_library_route_resources(route, cx), cx);
+    matches!(
+        setup_empty_state(
+            stage,
+            page_kind(route, on_project_page),
+            empty,
+            on_project_page
+        ),
+        Some(SetupEmptyState::FinishSetup { .. })
+    )
+}
+
 impl ResourceCollectionView {
     pub(crate) fn new(
         library: Entity<LibrarySessionController>,
@@ -292,11 +323,22 @@ impl ResourceCollectionView {
         }
     }
 
-    pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Focuses the page's search field; `false` on an empty page, which has none.
+    pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.nothing_here(&self.resource_list_view(cx), cx) {
+            return false;
+        }
         self.search_open = true;
         let search = self.library_route.read(cx).model().search.clone();
         search.read(cx).focus_handle(cx).focus(window, cx);
         cx.notify();
+        true
+    }
+
+    /// `total_count` belongs to the active indexed query. Treating a zero-result search or kind
+    /// filter as an empty Library gives the wrong guidance and hides the recovery action.
+    fn nothing_here(&self, view: &ResourceListView, cx: &App) -> bool {
+        nothing_on_page(self.library_route.read(cx), view, cx)
     }
 
     pub(crate) fn set_editor(&mut self, editor: Entity<ResourceEditorState>) {
@@ -352,19 +394,8 @@ impl ResourceCollectionView {
         let collection_view = presentation.collection_view(route.model().preferred_collection_view);
         let harness = route.model().harness_filter;
         let only_off = route.model().only_off;
-        // Filters › Tag narrows the page; a tag's page is the page itself.
-        let tag_chip = (route.model().tag_filter.is_some() && !route.model().tag_page)
-            || route.model().source_filter.is_some();
-        // `total_count` belongs to the active indexed query. Treating a zero-result search or
-        // kind filter as an empty Library gives the wrong guidance and hides the recovery action.
-        let library_is_empty = library_is_genuinely_empty(
-            view,
-            harness.is_some()
-                || only_off
-                || route.model().tag_filter.is_some()
-                || route.model().source_filter.is_some(),
-            route.model().search.read(cx).value().as_ref(),
-        );
+        let tag_chip = route.model().tag_filter.is_some() || route.model().source_filter.is_some();
+        let library_is_empty = self.nothing_here(view, cx);
         let other_filters = harness.is_some() || tag_chip;
         let no_results_criteria = NoResultsCriteria::new(
             route.model().search.read(cx).value().as_ref(),
@@ -379,26 +410,18 @@ impl ResourceCollectionView {
                 resource_list_label(&toolbar::harness_filter_label(Some(harness)), visible_count)
             },
         );
-        let project_page = selected_project_summary(
+        let project = selected_project_summary(
             &route.model().workspace_selection,
             route.model().library_status_read_model.as_deref(),
-        )
-        .map(|project| {
-            let menu = selected_project_menu(
-                &route.model().workspace_selection,
-                route.model().library_status_read_model.as_deref(),
-            );
+        );
+        let on_project_page = project.is_some();
+        let project_canvas = project.and_then(|project| {
             let emit = CollectionEmitter::new(cx);
-            let kinds = route.project_kinds();
-            let tabs = kinds.and_then(|kinds| {
+            let tabs = route.project_kinds().and_then(|kinds| {
                 project_tabs(kinds, route.model().kind_filter, move |kind, _, cx| {
                     emit.emit(ResourceCollectionEvent::KindFilter(kind), cx);
                 })
             });
-            // With something off, the On | Off choice gives the counts.
-            let count = (tabs.is_none() && !only_off && view.off_count == 0)
-                .then(|| kinds.and_then(ProjectKinds::single_kind_label))
-                .flatten();
             let team_plugins = self
                 .library
                 .read(cx)
@@ -411,28 +434,12 @@ impl ResourceCollectionView {
                     needs_trust: false,
                     ..project.clone()
                 };
-                render_project_page_header(&shown, menu, count, tabs, &team_plugins, cx)
+                render_project_canvas(&shown, tabs, &team_plugins)
             } else {
-                render_project_page_header(project, menu, count, tabs, &team_plugins, cx)
+                render_project_canvas(project, tabs, &team_plugins)
             }
         });
-        let on_project_page = project_page.is_some();
-        // A single-kind page of the whole Library (not a Project's, nor a tag's).
-        let page_kind = (!on_project_page && !route.model().tag_page)
-            .then(|| route.model().kind_filter.resource_kind())
-            .flatten();
-        // A Turn off in flight shows on the header from the click.
-        // Projecting pending changes onto every tag is only needed for the tag page shown.
-        let tag_page = route.tag_page().and_then(|tag| {
-            let tags = route.shown_tags();
-            let summary = tags.iter().find(|summary| summary.name == tag)?;
-            let busy = summary
-                .switchable
-                .iter()
-                .any(|member| route.resource_mutation_pending(&member.resource_id));
-            Some(render_tag_page_header(summary, busy, cx.weak_entity(), cx))
-        });
-        let page_header = project_page.or(tag_page);
+        let page_kind = page_kind(route, on_project_page);
         let library = self.library.read(cx);
         // Items already shown stay through a failed refresh; before the first page there are
         // none to keep.
@@ -477,8 +484,8 @@ impl ResourceCollectionView {
             .id("resource-library")
             .role(Role::Main)
             .aria_label("Resources")
-            // A Project's or a tag's page is headed by its name; the Library by a hidden heading.
-            .when(page_header.is_none(), |this| {
+            // A Project's page is headed by its name; the Library by a hidden heading.
+            .when(!on_project_page, |this| {
                 this.child(hidden_page_heading("resources-page-heading", "Resources"))
             })
             .flex()
@@ -511,7 +518,7 @@ impl ResourceCollectionView {
                         }
                     })),
             )
-            .when_some(page_header, ParentElement::child)
+            .children(project_canvas)
             .when(only_off && rows_shown, |this| {
                 this.child(Self::render_off_banner(cx))
             })

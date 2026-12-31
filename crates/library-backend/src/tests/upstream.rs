@@ -2581,6 +2581,93 @@ fn a_member_the_snapshot_no_longer_lists_keeps_its_kind() -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// The author deleted a skill and a command: the rest updates, and the person keeps both, still
+/// from the plugin, with nothing left to offer.
+#[test]
+fn members_deleted_upstream_stay_and_never_hold_up_the_rest() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let kind = plugin_kind("plugins/release-tools", None)?;
+    let first = plugin_snapshot('a', "1.0.0", NOTES)?;
+    let reviewed = plugin_review(&fixture, &kind, &first, |_| {
+        engine::upstream::MemberChoice::Install
+    })?;
+    let (source_id, ids) = committed(install_plugin(&fixture, &kind, &first, reviewed)?)?;
+    let before = status(&fixture, &source_id)?.source.members;
+    let kept_before = ids
+        .iter()
+        .map(|id| resource(&fixture, id))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|kept| kept.entrypoint_content != NOTES)
+        .collect::<Vec<_>>();
+
+    let notes = NOTES.replace("# Notes", "# New notes");
+    let second = snapshot(
+        'b',
+        &[
+            (".claude-plugin/plugin.json", PLUGIN_JSON, false),
+            ("skills/notes/SKILL.md", &notes, false),
+            ("agents/reviewer.md", AGENT, false),
+        ],
+    )?;
+    let update = plan(&fixture, &source_id, &second)?;
+    assert_eq!(
+        update
+            .members
+            .iter()
+            .filter(|member| member.changes())
+            .filter_map(|member| member.upstream_path.as_ref().map(ToString::to_string))
+            .collect::<Vec<_>>(),
+        ["skills/notes"],
+        "a deleted member is no update to offer"
+    );
+    let reviewed = ReviewedUpstream {
+        kind,
+        base_pin: Some(update.pin.clone()),
+        commit: second.commit.clone(),
+        upstream_digest: second.upstream_digest.clone(),
+        members: engine::upstream::declined_reviews(&update).map_err(|r| r.to_string())?,
+        request_id: None,
+        project_id: None,
+        origin: engine::upstream::InstallOrigin::Reviewed,
+    };
+    committed(resolve_as(
+        &fixture,
+        &source_id,
+        &second,
+        engine::source_review::update_answers(&update).resolutions,
+        reviewed,
+        Actor::app(),
+    )?)?;
+
+    let after = status(&fixture, &source_id)?.source;
+    assert_eq!(after.pin, second.pin());
+    assert_eq!(after.members.len(), 4, "all still come from the plugin");
+    for path in ["skills/review", "commands/status.md"] {
+        let member = |members: &[domain::upstream::UpstreamMember]| {
+            members
+                .iter()
+                .find(|member| {
+                    member.upstream_path.as_ref().map(ToString::to_string) == Some(path.to_owned())
+                })
+                .cloned()
+        };
+        assert!(member(&after.members).is_some(), "{path}");
+        assert_eq!(member(&after.members), member(&before), "{path}");
+    }
+    let mut updated = 0;
+    for id in &ids {
+        let now = resource(&fixture, id)?;
+        if now.entrypoint_content == notes {
+            updated += 1;
+        } else {
+            assert!(kept_before.contains(&now), "{} changed", now.name);
+        }
+    }
+    assert_eq!(updated, 1, "the changed skill took the update");
+    Ok(())
+}
+
 #[test]
 fn a_moved_plugin_offers_no_update_and_says_where_it_went() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

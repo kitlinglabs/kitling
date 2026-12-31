@@ -25,14 +25,14 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Skills, "palette", Seed::fixture())?
             .act(Act::keys("cmd-k"))
             .expect(Expectation::Present(palette_field()))
-            .expect(Expectation::Present(result("API Design")))
-            .expect(Expectation::Present(result("Code Review"))),
+            .expect(Expectation::Present(result("API Design, Skill")))
+            .expect(Expectation::Present(result("Code Review, Skill"))),
         // Pages and settings are found by name or by what they are for.
         Scenario::new(ScenarioRoute::Skills, "palette-pages", Seed::fixture())?
             .act(Act::keys("cmd-k"))
             .act(Act::keys("h a r n e s s"))
             .act(Act::WaitMs(500))
-            .expect(Expectation::Present(result("Harnesses"))),
+            .expect(Expectation::Present(result("Harnesses, Settings"))),
         // Partial search failure names the failed section with retry while keeping other results.
         Scenario::new(
             ScenarioRoute::Skills,
@@ -45,6 +45,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(500))
         .expect(Expectation::Present(failed))
         .expect(Expectation::Present(Query::button(TRY_AGAIN)))
-        .expect(Expectation::Present(result("SQL Review"))),
+        .expect(Expectation::Present(result("SQL Review, Skill"))),
     ])
 }

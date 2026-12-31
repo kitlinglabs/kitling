@@ -22,8 +22,8 @@ use gpui_component::{
     h_flex, v_flex,
 };
 
-const SEARCH_RESULT_HEIGHT: f32 = SIDEBAR_ROW_HEIGHT + 12.;
-const SEARCH_RESULTS_MAX_HEIGHT: f32 = SEARCH_RESULT_HEIGHT * 7.;
+const SEARCH_RESULT_HEIGHT: f32 = SIDEBAR_ROW_HEIGHT + 4.;
+const SEARCH_RESULTS_MAX_HEIGHT: f32 = SEARCH_RESULT_HEIGHT * 9.;
 // Includes the dialog's 80-point top margin, query field, group heading, footer, gaps, and a
 // bottom window inset. Each source error adds a row and gap.
 const SEARCH_DIALOG_CHROME_HEIGHT: f32 = 240.;
@@ -91,7 +91,7 @@ impl GlobalSearchView {
 
     pub(crate) fn result_item(entry: &GlobalSearchEntry) -> CommandItem {
         let name = entry.name.clone();
-        let detail = entry.detail.clone();
+        let detail = entry.detail;
         let kind = entry.kind;
         let off = entry.off;
         // Only an off row shows the badge this names.
@@ -105,7 +105,12 @@ impl GlobalSearchView {
         });
         let target = entry.target.clone();
         CommandItem::new()
-            .label(name.clone())
+            // The palette doesn't filter, so the label is only what a screen reader announces.
+            .label(if off {
+                format!("{name}, {detail}, {OFF}")
+            } else {
+                format!("{name}, {detail}")
+            })
             .child(move |_, cx| {
                 // The palette tints a selected row's text with the accent; as in the Library list,
                 // only the kind icon takes it, and the name keeps the foreground.
@@ -123,40 +128,33 @@ impl GlobalSearchView {
                         ),
                     )
                     .child(
-                        v_flex()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(1.))
-                            .child(
-                                h_flex()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(if off {
-                                                cx.theme().muted_foreground
-                                            } else {
-                                                cx.theme().foreground
-                                            })
-                                            .child(name.clone()),
-                                    )
-                                    .when_some(off_id.clone(), |this, off_id| {
-                                        this.child(
-                                            status_badge(off_id, OFF, StatusTone::Neutral)
-                                                .flex_none(),
-                                        )
-                                    }),
-                            )
+                            .gap_2()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .truncate()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(detail.clone()),
-                            ),
+                                    .text_color(if off {
+                                        cx.theme().muted_foreground
+                                    } else {
+                                        cx.theme().foreground
+                                    })
+                                    .child(name.clone()),
+                            )
+                            .when_some(off_id.clone(), |this, off_id| {
+                                this.child(
+                                    status_badge(off_id, OFF, StatusTone::Neutral).flex_none(),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(detail),
                     )
             })
             // The row is drawn from the entry alone, and the route builds its items once per
@@ -350,14 +348,15 @@ impl gpui::RenderOnce for GlobalSearchView {
                             })
                             .child(
                                 // Full-width divider; the hint lines up with the query field.
-                                div()
+                                h_flex()
+                                    .gap_4()
                                     .border_t_1()
                                     .border_color(cx.theme().border)
                                     .px_3()
                                     .py_2()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("↑↓ to navigate, ↵ to open, Esc to clear, then close"),
+                                    .children(["↑↓ Move", "↵ Open", "Esc Close"]),
                             )
                     }),
             )

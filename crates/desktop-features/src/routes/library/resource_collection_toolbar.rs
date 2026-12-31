@@ -1,24 +1,30 @@
 //! The collection's toolbar: the page's name with its count, or its On | Off choice, then search,
-//! Filter, and Sort. Active filters show as removable chips on a strip below it.
+//! Filter, Sort, and New. Active filters show as removable chips on a strip below it.
 
-use super::{CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView};
-use crate::features::collection_route::search_field;
+use super::{CollectionEmitter, CreateIntent, ResourceCollectionEvent, ResourceCollectionView};
+use crate::features::collection_route::{new_button, search_field};
 use crate::features::harness_icons::icon as harness_icon;
-use crate::features::menu::checked_items;
+use crate::features::menu::{checked_items, sort_button, sort_label};
 use crate::features::resource_components::{off_icon, tag_icon};
 use crate::routes::library::library_presenters::selection_bar_labels;
 use crate::routes::library::library_presenters::{
-    ResourceListPresentation, activity_window_label, kind_count_label, resource_count_label,
-    resource_sort_label, resource_sort_uses_activity,
+    ResourceListPresentation, activity_window_label, kind_count_label, new_kind_label,
+    resource_count_label, resource_sort_label, resource_sort_uses_activity,
 };
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
 use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::library::project_page_header::{
+    ProjectKinds, project_more_actions, project_title,
+};
 use crate::routes::library::tag_presenters::{
     REMOVE_SOURCE_FILTER, REMOVE_TAG_FILTER, TAG, UNTAGGED, source_filter_label, tag_count_label,
     tag_filter_label,
 };
 use crate::routes::resources::selection::ManySelection;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button, quiet_button};
+use crate::shell::project_menu::{selected_project_menu, selected_project_summary};
+use desktop_ui::primitives::button::{
+    ButtonRole, button as app_button, icon_button, quiet_button, toolbar_button,
+};
 use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
 use desktop_ui::primitives::status::announce;
 use desktop_ui::tokens::{PAGE_GUTTER, WINDOW_TOOLBAR_HEIGHT};
@@ -48,10 +54,32 @@ const OFF: &str = "Off";
 const STATUS_CHOICE_HEIGHT: f32 = 22.;
 pub(crate) const CLEAR_ALL: &str = "Clear all";
 
-/// Below this page width the toolbar drops the period from a usage sort, so the On | Off choice,
-/// the search field and Filter keep their room. Beside the details the list pane is always
-/// narrower than this (`RESOURCE_LIST_MAX_WIDTH`), so there the period always goes.
-const TIGHT_TOOLBAR_WIDTH: f32 = 700.;
+/// Below this page width the toolbar drops the period from a usage sort and, beside the On | Off
+/// choice, New's words, so the search field and Filter keep their room.
+const TIGHT_TOOLBAR_WIDTH: f32 = 860.;
+/// Below this page width Sort is an icon too. Beside the details the list pane is always narrower
+/// than this (`RESOURCE_LIST_MAX_WIDTH`), so there it always is.
+const ICON_SORT_WIDTH: f32 = 700.;
+
+/// How much of its choice the Sort button shows; its name and menu always give all of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SortWords {
+    Full,
+    WithoutPeriod,
+    IconOnly,
+}
+
+impl SortWords {
+    fn for_toolbar(narrow: bool, page_width: gpui::Pixels) -> Self {
+        if narrow || page_width < px(ICON_SORT_WIDTH) {
+            Self::IconOnly
+        } else if page_width < px(TIGHT_TOOLBAR_WIDTH) {
+            Self::WithoutPeriod
+        } else {
+            Self::Full
+        }
+    }
+}
 
 pub(super) fn harness_filter_label(harness: Option<HarnessId>) -> String {
     harness.map_or_else(
@@ -66,7 +94,7 @@ pub(super) fn harness_filter_label(harness: Option<HarnessId>) -> String {
 }
 
 /// The page's name over its rows: a kind's own page, or nothing where a header already names
-/// the page (a Project, a tag).
+/// the page (a Project).
 pub(crate) const fn page_title(kind: KindFilter) -> Option<&'static str> {
     match kind {
         KindFilter::Skill => Some("Skills"),
@@ -84,14 +112,10 @@ pub(crate) fn search_placeholder(kind: KindFilter) -> SharedString {
     )
 }
 
-/// How many filters the Filter menu has narrowed the page by: a harness, a tag, a source, and Off
-/// where the menu offers it (`with_status`).
-fn active_filter_count(route: &LibraryRoute, with_status: bool) -> usize {
+/// Whether a harness, a tag, or a source narrows the page, which the strip of chips says.
+const fn has_filter_chips(route: &LibraryRoute) -> bool {
     let model = route.model();
-    usize::from(with_status && model.only_off)
-        + usize::from(model.harness_filter.is_some())
-        + usize::from(model.tag_filter.is_some() && !model.tag_page)
-        + usize::from(model.source_filter.is_some())
+    model.harness_filter.is_some() || model.tag_filter.is_some() || model.source_filter.is_some()
 }
 
 fn count_item(
@@ -183,10 +207,7 @@ fn filter_tags(
     cx: &App,
 ) -> (Vec<(String, usize)>, usize, Option<ResourceTagFilter>) {
     let model = route.model();
-    // On a tag's page the page names its tag; a tag chosen here leaves the page.
-    let selected = (!model.tag_page)
-        .then(|| model.tag_filter.clone())
-        .flatten();
+    let selected = model.tag_filter.clone();
     let page = route.projected_resource_rows(cx).map(|(page, _)| page);
     let (mut tags, untagged) = page.as_deref().map_or_else(
         || (Vec::new(), 0),
@@ -203,8 +224,7 @@ fn filter_tags(
 
 /// Whether [`filter_tags`] gives the menu a Tag section: a tag on the page, or one chosen.
 fn offers_tags(route: &LibraryRoute, cx: &App) -> bool {
-    let model = route.model();
-    (!model.tag_page && model.tag_filter.is_some())
+    route.model().tag_filter.is_some()
         || route
             .projected_resource_rows(cx)
             .is_some_and(|(page, _)| !page.tag_counts.is_empty())
@@ -340,32 +360,23 @@ impl ResourceCollectionView {
         let emit = CollectionEmitter::new(cx);
         let route = self.library_route.downgrade();
         let route_ref = self.library_route.read(cx);
-        let active = active_filter_count(route_ref, status.is_some());
         // With nothing in the menu there is nothing to filter by.
         let disabled = disabled
-            || (active == 0
+            || (!has_filter_chips(route_ref)
                 && status.is_none()
                 && !offers_harnesses(route_ref, cx)
                 && !offers_tags(route_ref, cx));
-        let label: SharedString = if active == 0 {
-            FILTER.into()
+        // It never says what is filtered: the chips under the toolbar, or the Off banner, do.
+        // Beside the details, where it holds the status too, only its icon fits.
+        let button = if status.is_some() {
+            toolbar_button("resource-filter", cx)
         } else {
-            crate::presenters::counted(active, "filter", "filters").into()
+            crate::features::menu::filter_button("resource-filter", FILTER, cx)
         };
-        crate::features::menu::filter_button("resource-filter", label, cx)
+        button
             .icon(Icon::empty().path(FILTER_ICON_PATH))
-            // A narrowed page says so in the accent, never in the primary fill.
-            .when(active > 0, |button| {
-                button
-                    .bg(cx.theme().accent)
-                    .text_color(cx.theme().accent_foreground)
-            })
             .disabled(disabled)
-            .accessibility_label(if active == 0 {
-                FILTER.to_owned()
-            } else {
-                format!("{FILTER}, {active} active")
-            })
+            .accessibility_label(FILTER)
             .tooltip(if status.is_some() {
                 "Filter by status, harness, or tag"
             } else {
@@ -415,18 +426,17 @@ impl ResourceCollectionView {
     /// The strip under the toolbar naming each active filter, each removable, and Clear all.
     /// Off is the toolbar's own choice, not a chip.
     fn render_filter_chips(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        let model = self.library_route.read(cx).model();
+        let route = self.library_route.read(cx);
+        if !has_filter_chips(route) {
+            return None;
+        }
+        let model = route.model();
         let harness = model.harness_filter;
-        let tag_filter = (!model.tag_page)
-            .then(|| model.tag_filter.clone())
-            .flatten();
+        let tag_filter = model.tag_filter.clone();
         let source = model
             .source_filter
             .as_ref()
             .map(|filter| filter.name.clone());
-        if harness.is_none() && tag_filter.is_none() && source.is_none() {
-            return None;
-        }
         let dark = cx.theme().mode.is_dark();
         Some(
             h_flex()
@@ -559,13 +569,16 @@ impl ResourceCollectionView {
         let selected_sort = model.resource_sort;
         let selected_window = model.activity_window;
         let only_off = model.only_off;
-        let on_tag_page = model.tag_page;
-        let on_project_page = model.workspace_selection.project_id().is_some();
-        let title = (!on_tag_page
-            && matches!(
-                model.workspace_selection,
-                desktop_app::workspace_selection::WorkspaceSelection::GlobalVault
-            ))
+        let project = selected_project_summary(
+            &model.workspace_selection,
+            model.library_status_read_model.as_deref(),
+        );
+        // A Project's tabs give its counts.
+        let tabs_count = route.project_kinds().is_some_and(ProjectKinds::mixed);
+        let title = matches!(
+            model.workspace_selection,
+            desktop_app::workspace_selection::WorkspaceSelection::GlobalVault
+        )
         .then(|| page_title(model.kind_filter))
         .flatten();
         let placeholder = search_placeholder(model.kind_filter);
@@ -575,10 +588,12 @@ impl ResourceCollectionView {
         // search field is an icon until it is opened or holds a query.
         let narrow = presentation == ResourceListPresentation::MasterDetail;
         let search_collapsed = narrow && !self.search_open && search.read(cx).value().is_empty();
-        // A tag's page lists both sides together. With nothing off there is nothing to choose,
-        // except the way back from an empty Off side.
-        let show_status = !narrow && (only_off || (!on_tag_page && off_count > 0));
+        // With nothing off there is nothing to choose, except the way back from an empty Off side.
+        let show_status = !narrow && (only_off || off_count > 0);
         let kind = model.kind_filter;
+        // A kind's own page creates that kind; a Project's lists what its folder holds.
+        let new_kind = title.and_then(|_| kind.resource_kind());
+        let sort_words = SortWords::for_toolbar(narrow, page_width);
         // Before the first page loads, or once it failed, there is no count to give.
         let counts = total_count.map(|_| (on_count, off_count));
         v_flex_header(
@@ -599,9 +614,11 @@ impl ResourceCollectionView {
                         .id("resource-page-title")
                         .test_support()
                         .min_w_0()
-                        .flex_shrink_0()
+                        // A kind's name always fits; a Project's may be long.
+                        .when(project.is_none(), gpui::Styled::flex_shrink_0)
                         .items_center()
                         .gap_2()
+                        .children(project.map(|project| project_title(project, cx)))
                         .when_some(title, |this, title| {
                             this.child(
                                 div()
@@ -619,8 +636,8 @@ impl ResourceCollectionView {
                                 .test_support()
                                 .role(Role::Status)
                                 .aria_label(resource_count_label(count));
-                            this.child(if show_status || on_project_page {
-                                // The choice, or a Project's header, shows the count; this only
+                            this.child(if show_status || tabs_count || library_is_empty {
+                                // The choice, or a Project's tabs, show the count; this only
                                 // says it.
                                 summary.absolute().size_0().child(announce(
                                     "resource-result-summary",
@@ -638,50 +655,88 @@ impl ResourceCollectionView {
                             this.child(Self::render_status_choice(kind, only_off, counts, cx))
                         }),
                 )
-                .child(
-                    h_flex()
-                        .id("resource-display-controls")
-                        .role(Role::Group)
-                        .aria_label("Search, filter, and sort")
-                        .flex_1()
-                        // Sort's words, not its button's 8px of padding, end at the gutter.
-                        .mr_neg_2()
-                        .min_w_0()
-                        .justify_end()
-                        .gap_1()
-                        .map(|bar| {
-                            if search_collapsed {
-                                bar.child(Self::render_search_toggle(&search, &placeholder, cx))
-                            } else {
-                                bar.child(
-                                    search_field(
-                                        "resource-search-control",
-                                        &search,
-                                        placeholder.clone(),
-                                        cx,
+                // An empty page has nothing to search, filter, or sort.
+                .when(!library_is_empty, |this| {
+                    this.child(
+                        h_flex()
+                            .id("resource-display-controls")
+                            .role(Role::Group)
+                            .aria_label("Search, filter, and sort")
+                            .flex_1()
+                            // Last on the row, Sort's words, not its 8px of padding, end at the
+                            // gutter.
+                            .when(new_kind.is_none(), gpui::Styled::mr_neg_2)
+                            .min_w_0()
+                            .justify_end()
+                            .gap_1()
+                            .map(|bar| {
+                                if search_collapsed {
+                                    bar.child(Self::render_search_toggle(&search, &placeholder, cx))
+                                } else {
+                                    bar.child(
+                                        search_field(
+                                            "resource-search-control",
+                                            &search,
+                                            placeholder.clone(),
+                                            cx,
+                                        )
+                                        // Grows into the row's free width up to a readable measure.
+                                        .flex_1()
+                                        .min_w(px(72.))
+                                        .max_w(px(280.))
+                                        .test_support(),
                                     )
-                                    // Grows into the row's free width up to a readable measure.
-                                    .flex_1()
-                                    .min_w(px(72.))
-                                    .max_w(px(280.))
-                                    .test_support(),
-                                )
-                            }
-                        })
-                        .child(self.render_filter_button(
-                            (narrow && !on_tag_page).then_some((on_count, off_count)),
-                            library_is_empty,
-                            cx,
-                        ))
-                        .child(Self::render_resource_sort_filter(
-                            selected_sort,
-                            selected_window,
-                            unused,
-                            library_is_empty,
-                            narrow || page_width < px(TIGHT_TOOLBAR_WIDTH),
-                            cx,
-                        )),
-                ),
+                                }
+                            })
+                            .child(self.render_filter_button(
+                                narrow.then_some((on_count, off_count)),
+                                library_is_empty,
+                                cx,
+                            ))
+                            .child(Self::render_resource_sort_filter(
+                                selected_sort,
+                                selected_window,
+                                unused,
+                                library_is_empty,
+                                sort_words,
+                                cx,
+                            )),
+                    )
+                    // An empty page offers it in its own middle.
+                    .children(new_kind.map(|kind| {
+                        new_button(
+                            "resource-new",
+                            new_kind_label(kind),
+                            match sort_words {
+                                SortWords::Full => false,
+                                // The On | Off choice takes its room.
+                                SortWords::WithoutPeriod => show_status,
+                                SortWords::IconOnly => true,
+                            },
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(ResourceCollectionEvent::Create(CreateIntent::Resource(
+                                kind,
+                            )));
+                        }))
+                    }))
+                })
+                .when(project.is_some(), |this| {
+                    this.child(
+                        // Its dots, not its button's padding, end at the gutter.
+                        div()
+                            .flex_none()
+                            .mr_neg_2()
+                            .when(library_is_empty, gpui::Styled::ml_auto)
+                            .child(project_more_actions(
+                                selected_project_menu(
+                                    &model.workspace_selection,
+                                    model.library_status_read_model.as_deref(),
+                                ),
+                                cx,
+                            )),
+                    )
+                }),
             self.render_filter_chips(cx),
             cx,
         )
@@ -692,7 +747,7 @@ impl ResourceCollectionView {
         period: ActivityWindow,
         unused: bool,
         disabled: bool,
-        tight: bool,
+        words: SortWords,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let view = cx.weak_entity();
@@ -706,14 +761,12 @@ impl ResourceCollectionView {
         } else {
             resource_sort_label(selected).to_owned()
         };
-        // Short of width, the menu and the button's name still give the period.
-        let shown = if tight {
-            resource_sort_label(selected).to_owned()
+        let shown = if words == SortWords::Full {
+            trigger.as_str()
         } else {
-            trigger.clone()
+            resource_sort_label(selected)
         };
-        crate::features::menu::filter_button("resource-sort", shown, cx)
-            .icon(IconName::SortAscending)
+        sort_button("resource-sort", shown, words == SortWords::IconOnly, cx)
             .disabled(disabled)
             // Nothing on the page was used in the period: say why the order is by name.
             .tooltip(if unused {
@@ -721,10 +774,12 @@ impl ResourceCollectionView {
                     "Nothing was used in {}, so the list is by name",
                     activity_period_short_label(period).to_lowercase()
                 )
+            } else if words == SortWords::IconOnly {
+                sort_label(&trigger)
             } else {
                 "Sort resources".to_owned()
             })
-            .accessibility_label(format!("Sort by {trigger}"))
+            .accessibility_label(sort_label(&trigger))
             .dropdown_menu(move |menu, _, _| {
                 let menu = checked_items(
                     menu,

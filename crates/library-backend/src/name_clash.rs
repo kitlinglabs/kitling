@@ -195,10 +195,20 @@ impl SqliteLibraryBackend {
                 file
             })
             .collect::<Vec<_>>();
+        // The Library may have taken the folder in with its leftovers.
+        let without_leftovers = resource
+            .files
+            .iter()
+            .filter(|file| !crate::edit_review::is_noise(&file.relative_path))
+            .cloned()
+            .collect::<Vec<_>>();
         Some(
-            self.recoverable_digests(resource)
-                .iter()
-                .any(|digest| domain::bundle_digest::bundle_digest_matches(digest, &manifest)),
+            domain::identifiers::BundleDigest::of_manifest(&without_leftovers)
+                .matches_manifest(&manifest)
+                || self
+                    .recoverable_digests(resource)
+                    .iter()
+                    .any(|digest| domain::bundle_digest::bundle_digest_matches(digest, &manifest)),
         )
     }
 

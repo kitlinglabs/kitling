@@ -169,8 +169,9 @@ impl TitlebarControlsView {
     }
 }
 
-/// New (⌘N): the one create control, in the sidebar's utility row and, while the sidebar is
-/// hidden, in the titlebar. What it creates follows the page.
+/// New (⌘N): the create control on every page, in the sidebar's utility row and, while the
+/// sidebar is hidden, in the titlebar. What it creates follows the page, whose own toolbar names
+/// it where the page lists one kind.
 pub(crate) fn create_action(
     id: &'static str,
     root_focus: FocusHandle,
@@ -351,11 +352,14 @@ impl KitlingDesktop {
         match self.shell_state().read(cx).route() {
             route if route.is_library() && !self.editor_open(cx) => {
                 let collection = self.resource_route.read(cx).collection_view().clone();
-                collection.update(cx, |collection, cx| collection.focus_search(window, cx));
+                let found =
+                    collection.update(cx, |collection, cx| collection.focus_search(window, cx));
+                if !found {
+                    self.open_global_search(window, cx);
+                }
             }
             Route::Discover if let Some(discover) = self.discover_view.clone() => {
-                let search = discover.read(cx).search_input();
-                search.read(cx).focus_handle(cx).focus(window, cx);
+                discover.update(cx, |discover, cx| discover.find(window, cx));
             }
             _ => self.open_global_search(window, cx),
         }

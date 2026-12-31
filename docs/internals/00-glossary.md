@@ -81,7 +81,7 @@ Shared domain vocabulary for Rust types, documentation, and product copy. Archit
 
 | Term | Meaning |
 | --- | --- |
-| **Kitling account** | Optional sign-in in Settings › Account; never required for local use or exports. |
+| **Kitling account** | Optional sign-in in Settings › General; never required for local use or exports. |
 | **Personal sync (planned)** | End-to-end encrypted sync of revisions, follow list, pins, usage sessions, and eval totals across one person's own Macs. |
 | **Recovery key (planned)** | One-time key enabling a new Mac to decrypt a synced Library when no existing device can approve it. |
 | **Control plane / Content store (later)** | Future organisation service handling policy, approvals, revocation, and optional hosted storage. |

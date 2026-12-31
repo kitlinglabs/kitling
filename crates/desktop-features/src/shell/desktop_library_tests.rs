@@ -852,7 +852,6 @@ fn reading_shows_the_full_description_and_edits_nothing(cx: &mut gpui::TestAppCo
             text.size.height > line * 3.,
             "Show more shows all of it: {text:?}"
         );
-        assert!(cx.debug_bounds("resource-description-label").is_some());
         click_selector("resource-description-summary", cx)?;
         click_selector("resource-name", cx)?;
         assert!(!editing(&view, cx));
@@ -884,7 +883,7 @@ fn edit_turns_every_field_into_a_field_and_cancel_returns(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
-fn an_instructions_label_starts_the_body(cx: &mut gpui::TestAppContext) {
+fn the_document_follows_the_metadata_bar_and_description(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (_library, _view, cx) = open_with_long_description(cx)?;
         for (description, body) in [
@@ -900,26 +899,23 @@ fn an_instructions_label_starts_the_body(cx: &mut gpui::TestAppContext) {
             let description = cx
                 .debug_bounds(description)
                 .ok_or("the description is shown")?;
-            let label = cx
-                .debug_bounds("resource-body-label")
-                .ok_or("the body is labelled")?;
+            let bar = cx
+                .debug_bounds("resource-metadata")
+                .ok_or("the metadata bar is shown")?;
+            let summary = cx
+                .debug_bounds("resource-facts")
+                .ok_or("the summary is shown")?;
             let body = cx.debug_bounds(body).ok_or("the body is shown")?;
+            assert!(description.top() >= bar.bottom(), "{description:?} {bar:?}");
             assert!(
-                label.top() >= description.bottom(),
-                "{label:?} {description:?}"
+                body.top() >= summary.bottom(),
+                "{body:?} {summary:?} {description:?}"
             );
-            assert!(body.top() >= label.bottom(), "{body:?} {label:?}");
-            // Reading, the summary band's Show more, bottom padding and hairline and the
-            // canvas's top padding sit between them.
             assert!(
-                label.top() - description.bottom() <= gpui::px(72.),
-                "the label sits a section gap below the description: {label:?} {description:?}"
+                body.top() - summary.bottom() <= gpui::px(48.),
+                "the document starts a section gap below the summary: {body:?} {summary:?}"
             );
         }
-        cx.update(|window, _| {
-            let label = desktop_ui::rendered_node(window, "resource-body-label");
-            assert_eq!(label.label(), Some("Instructions"));
-        });
         Ok(())
     })());
 }
@@ -1001,8 +997,7 @@ fn a_narrow_details_pane_keeps_one_column(cx: &mut gpui::TestAppContext) {
             &[
                 "resource-detail-compact-identity",
                 "resource-facts",
-                "resource-description-label",
-                "resource-body-label",
+                "resource-description-summary",
             ],
         );
         for (id, left, _) in &reading {
@@ -1026,13 +1021,14 @@ fn a_narrow_details_pane_keeps_one_column(cx: &mut gpui::TestAppContext) {
         let left = reading[0].1;
         let right = editing[0].2;
         for (id, start, end) in &editing {
+            assert_eq!(
+                *start, left,
+                "{id} starts on the column's edge: {editing:?}"
+            );
+            // Cancel and Save sit beside the name.
             if *id != "resource-name-editor" {
-                assert_eq!(
-                    *start, left,
-                    "{id} starts on the column's edge: {editing:?}"
-                );
+                assert_eq!(*end, right, "{id} ends on the column's edge: {editing:?}");
             }
-            assert_eq!(*end, right, "{id} ends on the column's edge: {editing:?}");
         }
         let last = cx.update(|window, _| {
             desktop_ui::rendered_node(window, "resource-more-actions").bounds()
@@ -1465,9 +1461,9 @@ fn version_history_keeps_the_details_header(cx: &mut gpui::TestAppContext) {
             .ok_or("the details header is shown")?;
         let details_title =
             cx.update(|window, _| desktop_ui::rendered_node(window, "resource-name").bounds());
-        let description_label = cx
-            .debug_bounds("resource-description-label")
-            .ok_or("the description label is shown")?;
+        let details_close = cx.update(|window, _| {
+            desktop_ui::rendered_node(window, "close-resource-details").bounds()
+        });
         open_version_history(&view, cx);
         let history_header = cx
             .debug_bounds("version-history-header")
@@ -1479,15 +1475,22 @@ fn version_history_keeps_the_details_header(cx: &mut gpui::TestAppContext) {
                 node(("version-history-row", 0_usize).into()),
             )
         });
-        assert_eq!(history_header.size.height, details_header.size.height);
-        assert_eq!(title.origin.x, details_title.origin.x, "the title lines up");
+        assert_eq!(history_header, details_header);
+        assert_eq!(
+            cx.update(|window, _| {
+                desktop_ui::rendered_node(window, "close-resource-details").bounds()
+            }),
+            details_close,
+            "close stays put"
+        );
+        assert_eq!(title.origin.y, details_title.origin.y, "the title lines up");
         assert_eq!(
             title.size.height, details_title.size.height,
             "same title size"
         );
         assert!(
-            (row.origin.x + gpui::px(12.) - description_label.origin.x).abs() <= gpui::px(1.),
-            "a row's chevron starts on the content's left edge: {row:?} {description_label:?}"
+            (row.origin.x + gpui::px(12.) - details_title.origin.x).abs() <= gpui::px(1.),
+            "a row's chevron starts on the content's left edge: {row:?} {details_title:?}"
         );
         Ok(())
     })());
@@ -1521,7 +1524,10 @@ fn a_narrow_version_history_stacks_its_header_like_the_details(cx: &mut gpui::Te
         );
         assert_eq!(history.0, details.0, "the back line is in the same place");
         assert_eq!(history.1, details.1, "the name row is in the same place");
-        assert_eq!(history.2, details.2, "back is in the same place");
+        assert_eq!(
+            history.2.origin, details.2.origin,
+            "back is in the same place, whatever it names"
+        );
         assert_eq!(
             (history.3.origin, history.3.size.height),
             (details.3.origin, details.3.size.height),
@@ -1544,33 +1550,27 @@ fn a_narrow_version_history_stacks_its_header_like_the_details(cx: &mut gpui::Te
                 node(("version-history-row", 0_usize).into()),
             )
         });
-        assert!((row.origin.x + gpui::px(12.) - back.origin.x).abs() <= gpui::px(1.));
+        let back_padding = gpui::px(8.);
+        assert!(
+            (row.origin.x + gpui::px(12.) - back.origin.x - back_padding).abs() <= gpui::px(1.)
+        );
         Ok(())
     })());
 }
 
 #[gpui::test]
-fn a_fact_value_sits_next_to_its_label(cx: &mut gpui::TestAppContext) {
+fn a_bar_that_starts_with_plain_words_starts_them_on_the_columns_edge(
+    cx: &mut gpui::TestAppContext,
+) {
     check((|| {
         let (_library, _resource_id, _view, cx) = open_with_selected_skill(cx)?;
-        let (value, cell, add_tag) = cx.update(|window, _| {
+        cx.update(|window, _| {
             let node = |id: &'static str| desktop_ui::rendered_node(window, id).bounds();
-            (
-                node("resource-versions-fact"),
-                node("resource-versions-fact-value"),
-                node("resource-detail-tag-trigger"),
-            )
+            assert_eq!(
+                node("resource-not-delivered").left(),
+                node("resource-name").left()
+            );
         });
-        let borderless_button_padding = gpui::px(4.);
-        assert_eq!(value.origin.x + borderless_button_padding, cell.origin.x);
-        assert_eq!(
-            add_tag.origin.x, value.origin.x,
-            "every value shares one edge"
-        );
-        assert!(
-            value.size.width < cell.size.width,
-            "the value is as wide as its words: {value:?} in {cell:?}"
-        );
         Ok(())
     })());
 }
@@ -1825,8 +1825,8 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
                 "the details have no Used by row"
             );
         });
-        // The Versions fact is one picker, with no separate history button beside it; its
-        // menu's Show full history opens the history.
+        // The version chip is one picker, with no separate history button beside it; its menu's
+        // Show full history opens the history.
         cx.update(|window, _| {
             let fact = desktop_ui::rendered_node(window, "resource-versions-fact");
             assert_eq!(fact.role(), Some(gpui::Role::Button));
@@ -1924,7 +1924,12 @@ fn an_update_the_banner_offers_is_not_repeated_on_the_source_line(cx: &mut gpui:
             rendered_label("resource-source-line", cx),
             "acme/skills: Update available"
         );
-        assert!(rendered("resource-source-line-action", cx));
+        click_control("resource-source-line-action", cx);
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.settings_route.read(cx).page()),
+            crate::shell::navigation::SettingsPage::Sources,
+            "a source is updated where it is listed"
+        );
         Ok(())
     })());
 }
@@ -1958,7 +1963,37 @@ fn use_this_version_with_unsaved_edits_asks_and_discards_them(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
-fn creating_from_the_sheet_lists_the_resource_and_raises_a_notice(cx: &mut gpui::TestAppContext) {
+fn the_footer_leaves_finish_setup_to_an_empty_page(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        settle_library(cx);
+        let finish_setup_buttons = |cx: &mut gpui::VisualTestContext| {
+            crate::test_harness::redraw(cx);
+            cx.update(|window, _| {
+                gpui_base::test_support::snapshots(window)
+                    .into_iter()
+                    .filter(|node| node.role() == Some(gpui::Role::Button))
+                    .filter_map(|node| node.path().last().map(ToString::to_string))
+                    .filter(|id| id.contains("finish-setup"))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(finish_setup_buttons(cx), ["resource-finish-setup"]);
+
+        view.update_in(cx, |view, window, cx| {
+            view.show_route(desktop_app::navigation::Route::Prompts, window, cx);
+        });
+        settle_library(cx);
+        assert_eq!(finish_setup_buttons(cx), ["primary-nav-finish-setup"]);
+        Ok(())
+    })());
+}
+
+#[gpui::test]
+fn creating_from_the_sheet_before_setup_lists_the_resource_without_a_notice(
+    cx: &mut gpui::TestAppContext,
+) {
     check((|| {
         let library = TempLibrary::new()?;
         let (view, cx) = open_library(cx, &library);
@@ -2002,7 +2037,7 @@ fn creating_from_the_sheet_lists_the_resource_and_raises_a_notice(cx: &mut gpui:
             None
         );
         let notices = cx.update(|window, cx| window.notifications(cx).len());
-        assert_eq!(notices, 1, "the create raises one completion notice");
+        assert_eq!(notices, 0, "the opened details say it isn't delivered yet");
         Ok(())
     })());
 }
@@ -2750,7 +2785,7 @@ fn the_outgoing_detail_keeps_its_versions_fact(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_versions_row_is_kept_while_the_count_is_read(cx: &mut gpui::TestAppContext) {
+fn the_facts_keep_their_height_while_the_version_count_is_read(cx: &mut gpui::TestAppContext) {
     check((|| {
         let library = TempLibrary::new()?;
         let review = library.create_skill("Review", "# Review")?;
@@ -2760,7 +2795,6 @@ fn the_versions_row_is_kept_while_the_count_is_read(cx: &mut gpui::TestAppContex
         select(&view, &review, cx);
         let facts = |cx: &mut VisualTestContext| cx.debug_bounds("resource-facts");
         let read = facts(cx).ok_or("the facts are shown")?;
-        assert!(rendered("resource-versions-fact-value", cx));
 
         let fault = desktop_app::verify_faults::ReadFault::new(
             engine::commands::OperationKind::ReadResourceRevisions,
@@ -2770,10 +2804,6 @@ fn the_versions_row_is_kept_while_the_count_is_read(cx: &mut gpui::TestAppContex
         cx.update(|_, cx| desktop_app::verify_faults::VerifyFaults::install(cx, &[fault]));
         select(&view, &deploy, cx);
         assert_eq!(shown_name(cx).as_deref(), Some("Deploy"));
-        assert!(
-            rendered("resource-versions-fact-value", cx),
-            "the Versions row waits for its count"
-        );
         assert_eq!(
             facts(cx).ok_or("the facts are shown")?.size,
             read.size,
@@ -2787,27 +2817,31 @@ fn the_versions_row_is_kept_while_the_count_is_read(cx: &mut gpui::TestAppContex
 fn a_failed_version_count_is_read_again_then_leaves_the_history_open(
     cx: &mut gpui::TestAppContext,
 ) {
+    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
     use crate::test_harness::{advance_past_every_retry, drawn, fault_in, label_of};
     use desktop_app::verify_faults::{FaultAnswer, ReadFault};
     check((|| {
-        let library = TempLibrary::new()?;
-        let review = library.create_skill("Review", "# Review")?;
+        let (library, review, view, cx) = open_with_two_versions(cx)?;
         let deploy = library.create_skill("Deploy", "# Deploy")?;
-        let (view, cx) = open_library(cx, &library);
+        let ship = library.create_skill("Ship", "# Ship")?;
         let fault = || ReadFault::new(OperationKind::ReadResourceRevisions, FaultAnswer::Busy);
-        let label =
-            |cx: &mut VisualTestContext| label_of("resource-versions-fact", cx).unwrap_or_default();
+        select(&view, &ship, cx);
 
         fault_in(&[fault().times(1)], cx);
         select(&view, &review, cx);
         assert!(!drawn("resource-versions-fact", cx), "still being read");
         advance_past_every_retry(cx);
-        assert!(label(cx).starts_with("1 version"), "{}", label(cx));
+        assert_eq!(
+            label_of("resource-versions-fact", cx).as_deref(),
+            Some("Version 2, choose a version")
+        );
 
         fault_in(&[fault()], cx);
         select(&view, &deploy, cx);
         advance_past_every_retry(cx);
-        assert!(label(cx).starts_with("Version history"), "{}", label(cx));
+        assert!(!drawn("resource-versions-fact", cx), "nothing was read");
+        detail_event(&view, ResourceDetailEvent::ShowVersionHistory, cx);
+        assert!(rendered("version-history", cx));
         Ok(())
     })());
 }

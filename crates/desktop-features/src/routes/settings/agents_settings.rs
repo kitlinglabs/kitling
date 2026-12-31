@@ -156,7 +156,7 @@ pub(crate) fn socket_path_label(socket: Option<&Path>, home: Option<&str>) -> St
 pub(crate) fn socket_state_label(status: &CliSocketStatus) -> (String, Tone) {
     match status {
         CliSocketStatus::Running => ("Running".to_owned(), Tone::Success),
-        CliSocketStatus::Starting => ("Starting…".to_owned(), Tone::Neutral),
+        CliSocketStatus::Starting => ("Starting".to_owned(), Tone::Neutral),
         CliSocketStatus::NotStarted => (
             "Not running: starts when a Library opens".to_owned(),
             Tone::Neutral,

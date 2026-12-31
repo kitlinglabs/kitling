@@ -64,9 +64,9 @@ impl HarnessPlugins {
 
 pub(crate) fn reading_progress(current: usize, total: usize) -> String {
     if total == 1 {
-        "Reading 1 plugin…".to_owned()
+        "Reading 1 plugin".to_owned()
     } else {
-        format!("Reading {current} of {total} plugins…")
+        format!("Reading {current} of {total} plugins")
     }
 }
 

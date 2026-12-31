@@ -11,13 +11,13 @@ use desktop_app::pending_changes::{Commits, Expected, PendingResources};
 use domain::identifiers::ResourceId;
 use engine::insights::usage_overview::{HeldBack, UsageOverview, UsageVerdict};
 use engine::queries::ResourceOffFilter;
-use engine::read_models::{ResourceDetail, ResourcePage, TagSummary};
+use engine::read_models::{ResourceDetail, ResourcePage};
 use engine::upstream::UpstreamSourceStatus;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The Library list's (and a Tag page's) rows: a Resource being deleted is hidden, with the
+/// The Library list's rows: a Resource being deleted is hidden, with the
 /// counts it was in; one being turned off or on shows as it will be. Only rows the page lists
 /// change, so a filtered page's counts for Resources it doesn't list stay as read.
 pub(crate) fn project_page<'a>(
@@ -214,64 +214,6 @@ pub(crate) fn project_sources<'a>(
                     .members
                     .retain(|member| !deleted(&member.resource_id));
                 (!source.members.is_empty()).then_some(source)
-            })
-            .collect(),
-    )
-}
-
-pub(crate) fn project_tags<'a>(
-    tags: &'a [TagSummary],
-    page: Option<&ResourcePage>,
-    pending: &PendingResources,
-) -> Cow<'a, [TagSummary]> {
-    let shown = pending.shown(None).collect::<HashMap<_, _>>();
-    if shown.is_empty() {
-        return Cow::Borrowed(tags);
-    }
-    let deleted_in = |tag: &TagSummary| {
-        let mut deleted = tag
-            .switchable
-            .iter()
-            .filter(|member| shown.get(&member.resource_id) == Some(&Expected::Deleted))
-            .map(|member| &member.resource_id)
-            .collect::<Vec<_>>();
-        for entry in page.into_iter().flat_map(|page| &page.entries) {
-            if shown.get(&entry.id) == Some(&Expected::Deleted)
-                && entry.tags.contains(&tag.name)
-                && !deleted.contains(&&entry.id)
-            {
-                deleted.push(&entry.id);
-            }
-        }
-        deleted.len()
-    };
-    let switched = |tag: &TagSummary| {
-        tag.switchable.iter().any(|member| {
-            matches!(shown.get(&member.resource_id), Some(Expected::Off(off)) if *off != member.off)
-        })
-    };
-    if !tags.iter().any(|tag| deleted_in(tag) > 0 || switched(tag)) {
-        return Cow::Borrowed(tags);
-    }
-    Cow::Owned(
-        tags.iter()
-            .filter_map(|tag| {
-                let deleted = deleted_in(tag);
-                if deleted == 0 && !switched(tag) {
-                    return Some(tag.clone());
-                }
-                let mut tag = tag.clone();
-                tag.resource_count = tag.resource_count.saturating_sub(deleted);
-                tag.switchable
-                    .retain_mut(|member| match shown.get(&member.resource_id) {
-                        Some(Expected::Deleted) => false,
-                        Some(Expected::Off(off)) => {
-                            member.off = *off;
-                            true
-                        }
-                        Some(Expected::Kept(_) | Expected::Written) | None => true,
-                    });
-                (tag.resource_count > 0).then_some(tag)
             })
             .collect(),
     )

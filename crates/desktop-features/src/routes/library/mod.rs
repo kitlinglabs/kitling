@@ -16,5 +16,4 @@ pub(crate) mod project_trust;
 pub(crate) mod project_trust_presenters;
 pub(crate) mod project_trust_sheet;
 pub(crate) mod request_presenters;
-pub(crate) mod tag_page_header;
 pub(crate) mod tag_presenters;

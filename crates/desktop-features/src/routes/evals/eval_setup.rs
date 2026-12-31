@@ -17,7 +17,7 @@ use super::model_picker::{ModelCatalog, ModelValue};
 
 pub(crate) const TITLE: &str = "Set up evals";
 pub(crate) const DESCRIPTION: &str =
-    "Evals run your skills in an AI harness, on your own login and plan. Choose what they run on.";
+    "Choose which harness and model run your evals, on your own login and plan.";
 pub(crate) const HARNESSES: &str = "AI harnesses";
 pub(crate) const DRAFTING: &str = "Drafting and judging";
 pub(crate) const DRAFTING_DETAIL: &str =
@@ -56,11 +56,6 @@ pub(crate) enum SetupMode {
 #[must_use]
 pub(crate) fn choose_model_for(name: &str) -> String {
     format!("Choose a model for {name}.")
-}
-
-#[must_use]
-pub(crate) fn drafting_line(harness: HarnessId, model: &str) -> String {
-    format!("{} ({model})", display_name(harness))
 }
 
 #[must_use]
@@ -407,28 +402,6 @@ impl SetupForm {
             pick: self.drafting.clone(),
             effort: self.drafting_effort.clone(),
         }
-    }
-
-    #[must_use]
-    pub(crate) fn drafting_label(&self) -> String {
-        let value = self.drafting_value();
-        self.drafting_row().map_or_else(
-            || ModelCatalog::default().label(&value),
-            |row| row.catalog.label(&value),
-        )
-    }
-
-    #[must_use]
-    pub(crate) fn drafting_line(&self, typed: &dyn Fn(ModelSlot) -> String) -> String {
-        let harness = self.drafting_harness.unwrap_or(HarnessId::ClaudeCode);
-        drafting_line(
-            harness,
-            &match &self.drafting {
-                ModelPick::Chosen(_) => self.drafting_label(),
-                ModelPick::Other => typed(ModelSlot::Drafting).trim().to_owned(),
-                ModelPick::Unchosen => CHOOSE_MODEL.to_owned(),
-            },
-        )
     }
 
     pub(crate) fn setup(

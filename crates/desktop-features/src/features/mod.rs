@@ -1,5 +1,6 @@
 pub mod agent_facts;
 pub mod collection_route;
+pub(crate) mod document_canvas;
 pub mod github_connection;
 pub mod harness_icons;
 pub mod harness_install;
@@ -9,7 +10,6 @@ pub(crate) mod harness_uses;
 pub mod library_file;
 pub mod library_unavailable;
 pub(crate) mod menu;
-pub(crate) mod page_header;
 pub mod relative_time;
 pub mod resource_components;
 pub(crate) mod retry;

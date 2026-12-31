@@ -1,23 +1,23 @@
-//! The detail pane's body: the summary (one banner, the facts, and the description),
-//! then, under an "Instructions" label, either the rendered preview or, while Edit is on, the raw
-//! source editor.
+//! The detail pane's body on one open canvas: the summary (the metadata bar, the description,
+//! any exceptions, and one banner), a hairline, then either the rendered preview or, while
+//! Edit is on, the raw source editor.
 
-use super::description::{ResourceDescriptionSnapshot, render_resource_description, section_label};
 use super::facts::{
     FactsStrip, render_damaged_banner, render_follow_banner, render_request_banner,
     render_update_check_banner,
 };
 use super::{ResourceDetailEvent, emit_on_click};
+use crate::features::document_canvas::{canvas_divider, reader_column};
 use crate::routes::resources::resource_inspector::{ResourceContentKind, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::{
     FollowBanner, RESOURCE_CONTENT_PARAGRAPH_GAP_REM, RESOURCE_CONTENT_VERTICAL_PADDING_PX,
-    RESOURCE_DETAIL_READER_MAX_WIDTH, resource_markdown, resource_text_style,
+    resource_markdown, resource_text_style,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::document_accessibility::document_accessibility;
 use domain::identifiers::ResourceId;
 use gpui::{
-    AnyElement, App, Div, Entity, ListState, Role, SharedString, Window, div, prelude::*, px, rems,
+    AnyElement, App, Entity, ListState, Role, SharedString, Window, div, prelude::*, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -41,7 +41,6 @@ pub(super) struct DetailSummary {
     /// of the follow banner.
     pub(super) check_banner: Option<crate::routes::evals::waiting_update::UpdateCheckBanner>,
     pub(super) facts: FactsStrip,
-    pub(super) description: ResourceDescriptionSnapshot,
 }
 
 impl DetailSummary {
@@ -53,34 +52,17 @@ impl DetailSummary {
             (None, Some(check), _) => Some(render_update_check_banner(check, view)),
             (None, None, follow) => follow.map(|banner| render_follow_banner(banner, view, cx)),
         };
-        banner
-            .into_iter()
-            .chain([
-                self.facts.into_any_element(),
-                // The band's inner hairline: the facts above, when agents use it below.
-                div()
-                    .h(px(1.))
-                    .w_full()
-                    .bg(cx.theme().border)
-                    .into_any_element(),
-                render_resource_description(self.description, cx),
-            ])
+        std::iter::once(self.facts.into_any_element())
+            .chain(banner)
+            .chain([canvas_divider(cx).mt_1().into_any_element()])
             .collect()
     }
 }
 
-const BODY_LABEL: &str = "Instructions";
-
-fn body_label(cx: &App) -> impl IntoElement {
-    section_label("resource-body-label", BODY_LABEL, cx)
-}
-
-/// The frontmatter band: the summary on a tinted surface, full-bleed, with a hairline below
-/// that separates it from the open document canvas.
-pub(crate) fn frontmatter_band(
+/// The summary on the open canvas: no surface or edge of its own.
+fn summary_section(
     resource_name: &SharedString,
-    cx: &App,
-) -> gpui_base::ObservedElement<gpui::Stateful<Div>> {
+) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
     div()
         .id("resource-detail-summary")
         .test_support()
@@ -90,31 +72,12 @@ pub(crate) fn frontmatter_band(
         .flex_col()
         .w_full()
         .flex_shrink_0()
-        .pt(px(FRONTMATTER_PADDING_TOP_PX))
-        .pb(px(FRONTMATTER_PADDING_BOTTOM_PX))
-        .bg(cx.theme().sidebar)
-        .border_b_1()
-        .border_color(cx.theme().border)
 }
 
-const FRONTMATTER_PADDING_TOP_PX: f32 = 14.;
-const FRONTMATTER_PADDING_BOTTOM_PX: f32 = 15.;
-/// The canvas's space above the Instructions label.
+const BODY_LABEL: &str = "Instructions";
+
+/// The canvas's space between the summary's hairline and the document.
 const CANVAS_PADDING_TOP_PX: f32 = 18.;
-
-/// The details' one column, which the header, the rows under it, the summary, and the body all
-/// sit in, so they share a left edge and a right edge. Compact, the pane is the window, so the
-/// column fills it; otherwise it starts from the left and stops at a reading width.
-pub(crate) fn reader_column(compact: bool) -> Div {
-    div()
-        .w_full()
-        .when(!compact, |column| {
-            column
-                .max_w(px(RESOURCE_DETAIL_READER_MAX_WIDTH))
-                .self_start()
-        })
-        .px(px(desktop_ui::tokens::PAGE_GUTTER))
-}
 
 #[derive(IntoElement)]
 pub(super) struct SourceBody {
@@ -143,11 +106,13 @@ impl RenderOnce for SourceBody {
             .overflow_y_scroll()
             .track_scroll(&body_scroll)
             .child(
-                frontmatter_band(&self.resource_name, cx).child(
+                summary_section(&self.resource_name).child(
                     reader_column(self.compact)
                         .flex()
                         .flex_col()
                         .gap_3()
+                        // The name's field fills its row, so the description's keeps off it.
+                        .pt_2()
                         .children(self.summary.render(cx)),
                 ),
             )
@@ -198,12 +163,8 @@ impl RenderOnce for Overview {
                     .w_full()
                     .child(
                         reader_column(compact)
-                            .flex()
-                            .flex_col()
-                            .gap_1()
                             .pt(px(CANVAS_PADDING_TOP_PX))
                             .pb(px(RESOURCE_CONTENT_VERTICAL_PADDING_PX))
-                            .child(body_label(cx))
                             .child(
                                 // Bordered at rest like the description field above it; the
                                 // monospace font says it is Markdown source.
@@ -297,7 +258,7 @@ impl PreviewItems {
     fn into_list(self, state: ListState) -> gpui::List {
         gpui::list(state, move |ix, _window, cx| match ix {
             0 => self.summary_item(cx),
-            1 => self.label_item(cx),
+            1 => self.lead_in_item(cx),
             2 => self.content_item(),
             _ => self.bounded_note(cx),
         })
@@ -309,12 +270,13 @@ impl PreviewItems {
             .w_full()
             .gap_3()
             .children(self.summary.clone().render(cx));
-        frontmatter_band(&self.resource_name, cx)
+        summary_section(&self.resource_name)
             .child(reader_column(self.compact).child(summary))
             .into_any_element()
     }
 
-    fn label_item(&self, cx: &App) -> AnyElement {
+    /// The space above the document, with the "Title appears twice" hint in it when it does.
+    fn lead_in_item(&self, cx: &App) -> AnyElement {
         let hint = self.duplicate_title.then(|| {
             h_flex()
                 .id("resource-duplicate-title")
@@ -340,11 +302,7 @@ impl PreviewItems {
             .w_full()
             .flex_shrink_0()
             .pt(px(CANVAS_PADDING_TOP_PX))
-            .pb_1()
-            .child(
-                reader_column(self.compact)
-                    .child(h_flex().gap_3().child(body_label(cx)).children(hint)),
-            )
+            .children(hint.map(|hint| reader_column(self.compact).pb_2().child(hint)))
             .into_any_element()
     }
 

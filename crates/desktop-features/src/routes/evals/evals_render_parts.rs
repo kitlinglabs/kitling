@@ -21,8 +21,6 @@ use gpui_component::{
 };
 use runtime::harness_catalog::display_name;
 
-const STAT_MIN_WIDTH: f32 = 96.;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TileSize {
     Inspector,
@@ -260,18 +258,16 @@ pub(super) fn score_tile(
 }
 
 pub(super) fn stat_item(stat: &Stat, value: AnyElement, cx: &App) -> AnyElement {
-    v_flex()
+    h_flex()
         .id(stat.id)
         .test_support()
         .role(Role::Group)
         .aria_label(stat.spoken.clone())
-        .min_w(px(STAT_MIN_WIDTH))
-        // Its value keeps its own width: a button never stretches across the column.
-        .items_start()
-        .gap_0p5()
+        .items_center()
+        .gap_1p5()
+        .text_sm()
         .child(
             div()
-                .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(stat.label),
         )
@@ -287,7 +283,6 @@ pub(super) fn stat_item(stat: &Stat, value: AnyElement, cx: &App) -> AnyElement 
 
 pub(super) fn stat_value(stat: &Stat, cx: &App) -> AnyElement {
     let value = div()
-        .text_base()
         .font_weight(FontWeight::MEDIUM)
         .child(stat.value.clone());
     if stat.kind == StatusKind::Neutral {

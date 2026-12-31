@@ -42,7 +42,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 pub(super) const PAGE_TITLE: &str = "Evals";
-pub(super) const BACK_TO_EVALS: &str = "Back to Evals";
 pub(super) const EMPTY_TITLE: &str = "No skills have evals yet";
 pub(super) const ADD_EVAL: &str = "Add eval";
 pub(super) const EDIT_EVAL: &str = "Edit eval";
@@ -447,7 +446,25 @@ pub(super) fn status(card: &EvalSkillCard) -> String {
     if card.summary.uplift.is_some_and(Uplift::makes_worse) {
         return MAKES_RESULTS_WORSE.to_owned();
     }
+    if first_run_passed(card) {
+        return "Passed".to_owned();
+    }
     summary_status_words(card.summary.status(), &baseline_label(card))
+}
+
+/// A first run has no earlier version to compare with, so what it says is whether it passed.
+fn first_run_passed(card: &EvalSkillCard) -> bool {
+    card.summary.status() == SummaryStatus::FirstRun && passed(card)
+}
+
+fn passed(card: &EvalSkillCard) -> bool {
+    card.summary.scored.is_some_and(|scored| {
+        if card.summary.quick_check {
+            scored.score == 100
+        } else {
+            matches!(scored.band(), ScoreBand::Good | ScoreBand::Great)
+        }
+    })
 }
 
 /// A row's status line: the band word first, so a tile's color never says it alone.
@@ -1805,15 +1822,6 @@ impl OverviewFilter {
         }
     }
 
-    pub(super) const fn id(self) -> &'static str {
-        match self {
-            Self::All => "evals-filter-all",
-            Self::NeedsAttention => "evals-filter-needs-attention",
-            Self::Passed => "evals-filter-passed",
-            Self::NotRun => "evals-filter-not-run",
-        }
-    }
-
     pub(super) const fn matches(self, row: &EvalRow) -> bool {
         match self {
             Self::All => true,
@@ -2273,13 +2281,7 @@ pub(super) fn row(
         result: row_result_text(card).into(),
         last_run: last_run.into(),
         kind: status_kind(card),
-        passed: card.summary.scored.is_some_and(|scored| {
-            if card.summary.quick_check {
-                scored.score == 100
-            } else {
-                matches!(scored.band(), ScoreBand::Good | ScoreBand::Great)
-            }
-        }),
+        passed: passed(card),
         label: running.as_ref().map_or_else(
             || row_label(card).into(),
             |(_, running)| format!("{}, {running}", card.name).into(),
@@ -2484,7 +2486,8 @@ fn inspector_status(card: &EvalSkillCard, callout: Option<&Callout>) -> Option<S
     if card.suite_error.is_some() && card.from_source {
         return None;
     }
-    (!status_elsewhere(card))
+    // The headline beside the score already says how many cases passed.
+    (!status_elsewhere(card) && !first_run_passed(card))
         .then(|| status(card))
         .filter(|status| {
             callout
@@ -2536,7 +2539,7 @@ fn result_and_took(card: &EvalSkillCard, now_ms: i64, catalogs: &ModelCatalogs) 
         card.ran_at_ms
             .map(|ms| ago(ms, now_ms, AgoStyle::Words).into())
     } else if unrun_with_cases {
-        Some("Not run".into())
+        Some(NOT_RUN.into())
     } else {
         None
     };
@@ -2567,6 +2570,33 @@ fn planned_cases_of(card: &EvalSkillCard) -> Vec<PlannedCase> {
         })
         .collect()
 }
+
+/// What a result was run on and what it took, as one line: "v1, ran 2 days ago, 3 min,
+/// 166k tokens".
+pub(super) fn run_facts(inspector: &Inspector) -> Option<String> {
+    let ran = inspector.ran_at.as_deref().map(|ran_at| {
+        if ran_at == NOT_RUN {
+            "not run yet".to_owned()
+        } else {
+            format!("ran {ran_at}")
+        }
+    });
+    let facts: Vec<String> = [
+        inspector.version.as_deref().map(str::to_owned),
+        ran,
+        inspector.duration.as_deref().map(str::to_owned),
+        inspector
+            .tokens
+            .as_deref()
+            .map(|tokens| format!("{tokens} tokens")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!facts.is_empty()).then(|| facts.join(", "))
+}
+
+const NOT_RUN: &str = "Not run";
 
 fn unrun_copy(card: &EvalSkillCard) -> (Option<SharedString>, Option<SharedString>) {
     if !not_run(card) {

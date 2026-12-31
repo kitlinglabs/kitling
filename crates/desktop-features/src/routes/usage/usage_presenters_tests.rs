@@ -334,7 +334,7 @@ fn the_page_notices_only_what_stops_every_judgement() {
     );
     assert_eq!(
         UsageNotice::NoSessionsYet.text(),
-        "No sessions recorded yet. Usage appears as you work."
+        "No sessions recorded yet"
     );
     // Only turning on a harness that reports changes Unavailable.
     assert_eq!(
@@ -900,7 +900,7 @@ fn what_the_person_set_aside_is_said_once() {
     overview.held_back.automatic_invocation_off = 1;
     assert_eq!(
         line(&overview).as_deref(),
-        Some("1 resource run only when you ask, so they load nothing until called")
+        Some("1 resource runs only when you ask")
     );
 }
 

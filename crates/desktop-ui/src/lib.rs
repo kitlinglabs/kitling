@@ -90,7 +90,7 @@ mod library_widget_tests {
                 field.description(),
                 Some("Shown in the Library. Name is required.")
             );
-            let error = rendered_node(window, "error");
+            let error = rendered_node(window, (gpui::ElementId::from("form-field-Name"), "error"));
             assert_eq!(
                 error.role(),
                 Some(Role::Alert),

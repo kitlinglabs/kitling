@@ -6,7 +6,7 @@ use desktop_app::workspace_selection::WorkspaceSelection;
 use gpui::px;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
-pub(crate) const ADD_PROJECT_LABEL: &str = "Add project…";
+pub(crate) const ADD_PROJECT_LABEL: &str = "Add project";
 pub(crate) const REMOVE_PROJECT_MENU_LABEL: &str = "Remove project";
 // Fits a Project page's path line beside the details, so the compacted path keeps its project
 // end visible instead of being cut by the line's ellipsis.

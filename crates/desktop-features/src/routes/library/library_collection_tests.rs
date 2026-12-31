@@ -35,7 +35,7 @@ impl gpui::Render for ResourceCollectionHarness {
     }
 }
 
-/// One test per layout the collection can be drawn in (Settings › Appearance, Library layout).
+/// One test per layout the collection can be drawn in (Settings › General, Library layout).
 macro_rules! in_each_layout {
     ($($check:ident),+ $(,)?) => {
         $(
@@ -386,7 +386,8 @@ fn a_harness_filter_reads_as_one_chip_with_clear_all(cx: &mut gpui::TestAppConte
         );
         assert_eq!(
             desktop_ui::rendered_node(window, "resource-filter").label(),
-            Some("Filter, 1 active")
+            Some("Filter"),
+            "the chip alone says what is filtered"
         );
     });
     click_rendered_id("clear-resource-filters", cx);
@@ -404,19 +405,20 @@ fn click_rendered_id(id: &'static str, cx: &mut gpui::VisualTestContext) {
 #[gpui::test]
 fn the_activity_period_is_part_of_the_sort_control(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
+    // The seeded page stays: sorting here asks for no other page.
     view.update(cx, |view, cx| {
-        collection_pane(view, cx).update(cx, |collection, cx| {
-            collection.set_resource_sort(
+        view.library_route.update(cx, |route, cx| {
+            route.set_resource_sort(
                 engine::insights::resource_ordering::ResourceSort::LastObservedNewest,
-                cx,
             );
+            cx.notify();
         });
     });
     settle(cx);
     assert!(!rendered("resource-activity-window", cx));
     cx.update(|window, _| {
         let sort = desktop_ui::rendered_node(window, "resource-sort");
-        assert_eq!(sort.label(), Some("Sort by Recently used (30 days)"));
+        assert_eq!(sort.label(), Some("Sort: Recently used (30 days)"));
     });
 }
 
@@ -474,7 +476,7 @@ fn a_usage_sort_drops_its_period_beside_the_details(cx: &mut gpui::TestAppContex
     cx.update(|window, _| {
         assert_eq!(
             desktop_ui::rendered_node(window, "resource-sort").label(),
-            Some("Sort by Recently used (30 days)"),
+            Some("Sort: Recently used (30 days)"),
             "its name still gives the period"
         );
     });
@@ -785,11 +787,15 @@ fn the_status_choice_sits_centred_and_clips_nothing(cx: &mut gpui::TestAppContex
         }
         cx.update(|window, _| {
             let bounds = |id| desktop_ui::rendered_node(window, id).bounds();
-            // The page's own 1px border, then the gutter, which Sort's 8px of padding overhangs.
+            // The page's own 1px border, then the gutter.
             assert_eq!(
-                bounds("resource-sort").right(),
-                px(width - 1. - desktop_ui::tokens::PAGE_GUTTER + 8.),
-                "Sort's words end at the gutter at {width}"
+                bounds("resource-new").right(),
+                px(width - 1. - desktop_ui::tokens::PAGE_GUTTER),
+                "New ends at the gutter at {width}"
+            );
+            assert!(
+                bounds("resource-sort").right() <= bounds("resource-new").left(),
+                "Sort overlaps New at {width}"
             );
             assert!(
                 bounds("resource-status-off").right() <= bounds("resource-search-control").left(),
@@ -1020,8 +1026,6 @@ fn seed_tag_counts_wider_than_the_page(
     let tag = |name: &str, resource_count| TagSummary {
         name: name.into(),
         resource_count,
-        switchable: Vec::new(),
-        idle_tokens: None,
     };
     view.update(cx, |view, cx| {
         view.library_route.update(cx, |route, cx| {

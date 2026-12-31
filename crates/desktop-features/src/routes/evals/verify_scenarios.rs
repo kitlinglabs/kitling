@@ -7,21 +7,22 @@ use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
-        // Overview shows filter pills and the unified list of skills with evals.
+        // Overview shows filter tabs and the unified list of skills with evals.
         Scenario::new(ScenarioRoute::Evals, "overview", Seed::ClaudeCodeChosen)?
             .expect(Expectation::Present(Query::heading("Evals")))
-            .expect(Expectation::Present(Query::button("All (4)")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Tab)).named("All 4"),
+            ))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::List)).named("Evals"),
             ))
             .expect(Expectation::Present(
-                Query::role(RoleName::Link).named("Code Review, 100 Great, First run"),
+                Query::role(RoleName::Link).named("Code Review, 100 Great, Passed"),
             )),
-        // Opening a tested skill drills into its 2-column detail page with score, stat bar,
-        // SKILL.md lint rail, and All cases selected by default when 0 failed.
+        // Opening a tested skill shows its own page: score, metrics, cases, then SKILL.md lint.
         Scenario::new(ScenarioRoute::Evals, "tested-skill", Seed::ClaudeCodeChosen)?
             .act(Act::Click(
-                Query::role(RoleName::Link).named("Code Review, 100 Great, First run"),
+                Query::role(RoleName::Link).named("Code Review, 100 Great, Passed"),
             ))
             .expect(Expectation::Present(Query::button("Back to Evals")))
             .expect(Expectation::Present(Query::heading("Code Review")))
@@ -53,7 +54,9 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Checkbox).named("Codex"),
             ))
             .expect(Expectation::Present(Query::button("Model for Claude Code")))
-            .expect(Expectation::Present(Query::name("Claude Code (Haiku 5.5)")))
+            .expect(Expectation::Present(Query::button(
+                "Model for drafting and judging",
+            )))
             .expect(Expectation::Present(Query::button("Save and continue"))),
         // Before Setup, while no harness is chosen, and with no skill: the empty state comes
         // before Set up evals, whose harnesses never show.

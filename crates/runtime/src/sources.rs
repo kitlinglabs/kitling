@@ -93,6 +93,9 @@ pub enum SourceError {
     Catalog(#[from] CatalogError),
     #[error("the plugin is unavailable: {0}")]
     PluginUnavailable(String),
+    /// The marketplace was read and lists no such plugin: its author took it out.
+    #[error("the plugin is unavailable: not in the catalog")]
+    PluginNotListed,
     #[error("the plugin moved to {0}")]
     Moved(String),
     #[error("nothing to add here")]
@@ -199,7 +202,9 @@ impl SourceError {
                 SourceErrorKind::Marketplace
             }
             Self::Catalog(_) => SourceErrorKind::CatalogRefused,
-            Self::PluginUnavailable(_) => SourceErrorKind::PluginUnavailable,
+            Self::PluginUnavailable(_) | Self::PluginNotListed => {
+                SourceErrorKind::PluginUnavailable
+            }
             Self::Moved(_) => SourceErrorKind::Moved,
             Self::NothingToAdd => SourceErrorKind::NothingToAdd,
             Self::SkillNotFound(_) => SourceErrorKind::SkillNotFound,
@@ -535,7 +540,7 @@ fn locate_plugin<'a>(
     let entry = marketplace
         .catalog
         .plugin(plugin)
-        .ok_or_else(|| SourceError::PluginUnavailable("not in the catalog".to_owned()))?;
+        .ok_or(SourceError::PluginNotListed)?;
     let location = plugin_location(&marketplace.source, &marketplace.commit, &entry.source)
         .map_err(SourceError::PluginUnavailable)?;
     // A catalog chooses this URL, not the user: never one on the user's own network.
@@ -889,6 +894,8 @@ pub fn record_notifications(
 #[must_use]
 fn check_failure(error: &SourceError, source_kind: &UpstreamSourceKind) -> UpdateCheckFailure {
     let kind = match error.kind() {
+        // The source answered, and what was followed is not there any more.
+        _ if matches!(error, SourceError::PluginNotListed) => UpdateCheckErrorKind::FolderMissing,
         SourceErrorKind::FolderNotFound => UpdateCheckErrorKind::FolderMissing,
         SourceErrorKind::Offline | SourceErrorKind::Timeout => UpdateCheckErrorKind::Offline,
         SourceErrorKind::Moved => UpdateCheckErrorKind::Moved,
@@ -1266,7 +1273,8 @@ pub fn read_new_folder(
 ///
 /// Reads `path` and answers it as Kitling applies an update
 /// (`engine::source_review::folder_move_answers`), so nothing is approved and a member with the
-/// user's own edits keeps its copy. It is bound to the pin the plan was read against.
+/// user's own edits keeps its copy. It is bound to the pin the plan was read against. A folder
+/// that lacks one of the source's members is refused: it is likelier the wrong folder.
 pub fn prepare_new_folder(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -1275,6 +1283,14 @@ pub fn prepare_new_folder(
     caller: Caller<'_>,
 ) -> Result<LibraryMutation, SourceError> {
     let read = read_new_folder(runtime, git, status, path, caller)?;
+    if read
+        .plan
+        .members
+        .iter()
+        .any(engine::upstream::UpstreamMemberUpdate::deleted_upstream)
+    {
+        return Err(SourceError::NothingToAdd);
+    }
     let answers = engine::source_review::folder_move_answers(&read.plan);
     resolve_update(&read, answers.resolutions)
 }

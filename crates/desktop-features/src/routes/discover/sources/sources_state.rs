@@ -27,6 +27,8 @@ pub(crate) enum SourceCondition {
         count: usize,
     },
     FolderMoved,
+    /// The plugin's marketplace was read and does not have it any more.
+    NotOffered,
     /// The source cannot be reached for another reason.
     Unavailable,
     Moved {
@@ -76,6 +78,11 @@ pub(crate) fn condition(status: &UpstreamSourceStatus, checking: bool) -> Source
         return SourceCondition::Paused;
     }
     match check.error_kind {
+        Some(UpdateCheckErrorKind::FolderMissing)
+            if matches!(status.source.kind, UpstreamSourceKind::Marketplace { .. }) =>
+        {
+            SourceCondition::NotOffered
+        }
         Some(UpdateCheckErrorKind::FolderMissing) => SourceCondition::FolderMoved,
         Some(UpdateCheckErrorKind::Moved) => SourceCondition::Moved {
             to: check.moved_to().unwrap_or_default().to_owned(),

@@ -1,11 +1,11 @@
-//! The General page's agent setup: installing the `kitling` command-line tool, and connecting
-//! each harness that can run MCP servers ([`McpClient`]) to Kitling's MCP server with the exact
-//! snippet to run or paste and whether each tool is connected.
+//! Settings → Agent access's connections: installing the `kitling` command-line tool, and
+//! connecting each harness on this Mac that can run MCP servers ([`McpClient`]) to Kitling's MCP
+//! server, with the exact snippet to run or paste behind a disclosure.
 //!
 //! The view reads the install and the tools' settings files off the main thread, and only while
-//! it is drawn: when General is shown, when the window becomes active again (after the person
+//! it is drawn: when the page is shown, when the window becomes active again (after the person
 //! ran the command in Terminal), after an install, and on "Check again". A window that became
-//! active while another page showed is checked when General shows next.
+//! active while another page showed is checked when this one shows next.
 
 use crate::features::agent_facts::{
     self, AgentActions, cli_install_button, cli_status_line, connect_client_button, mcp_snippet_box,
@@ -13,33 +13,30 @@ use crate::features::agent_facts::{
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::settings_layout::settings_panel;
 use crate::routes::settings::agents_settings;
+use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::settings::settings_view::settings_error;
 use crate::shell::navigation::SettingsPage;
 use desktop_app::agent_setup::{self, CliInstall, McpClient, McpConnection};
+use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::primitives::button::{
-    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button,
+    ButtonRole, button as app_button, disclosure_button, icon_button,
 };
-use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::setting_row::SettingRow;
-use desktop_ui::primitives::status::{Tone, status_line};
+use desktop_ui::primitives::status::{Tone, muted_line, status_line};
 use gpui::{
-    Axis, ClickEvent, Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, App, Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*,
 };
-use gpui_base::RadioGroup;
-use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, IconName, h_flex, separator::Separator, v_flex};
 
-pub(crate) const SHOW_SETUP_COMMAND: &str = "Show setup command";
-const HIDE_SETUP_COMMAND: &str = "Hide setup command";
+const MANUAL_SETUP: &str = "Manual setup";
 
 pub(crate) struct AgentSetupView {
     actions: AgentActions,
-    /// The harness whose setup shows; `None` only when no harness offers MCP setup.
-    client: Option<McpClient>,
     page: SettingsPage,
     stale: bool,
-    setup_command_open: bool,
+    /// The harness whose manual setup is open.
+    manual_setup: Option<McpClient>,
     _subscriptions: Vec<Subscription>,
     window_activation: Option<Subscription>,
 }
@@ -47,7 +44,7 @@ pub(crate) struct AgentSetupView {
 impl AgentSetupView {
     pub(crate) fn new(settings_route: &Entity<SettingsRoute>, cx: &mut Context<Self>) -> Self {
         let page = settings_route.read(cx).page();
-        let subscriptions = vec![cx.observe(settings_route, |this, route, cx| {
+        let mut subscriptions = vec![cx.observe(settings_route, |this, route, cx| {
             let page = route.read(cx).page();
             if page != this.page {
                 this.page = page;
@@ -57,12 +54,15 @@ impl AgentSetupView {
                 }
             }
         })];
+        if let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() {
+            let availability = supervisor.harness_availability().clone();
+            subscriptions.push(cx.observe(&availability, |_, _, cx| cx.notify()));
+        }
         Self {
             actions: AgentActions::default(),
-            client: McpClient::first(),
             page,
             stale: true,
-            setup_command_open: false,
+            manual_setup: None,
             _subscriptions: subscriptions,
             window_activation: None,
         }
@@ -84,11 +84,24 @@ impl AgentSetupView {
         self.actions.connect(client, Self::actions, cx);
     }
 
-    fn select_client(&mut self, client: McpClient, cx: &mut Context<Self>) {
-        if self.client != Some(client) {
-            self.client = Some(client);
-            cx.notify();
-        }
+    /// The harnesses on this Mac that can connect; `None` until detection lands.
+    fn installed_clients(cx: &App) -> Option<Vec<McpClient>> {
+        let availability = cx
+            .try_global::<ApplicationSupervisor>()?
+            .harness_availability()
+            .read(cx);
+        availability.detection_landed().then(|| {
+            McpClient::all()
+                .into_iter()
+                .filter(|client| {
+                    availability
+                        .read_model()
+                        .harnesses
+                        .iter()
+                        .any(|state| state.detected && state.harness == client.harness())
+                })
+                .collect()
+        })
     }
 
     fn render_cli_settings(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -112,195 +125,149 @@ impl AgentSetupView {
             })
     }
 
-    fn render_client_choice(&self, cx: &Context<Self>) -> RadioGroup {
-        let is_dark = cx.theme().mode.is_dark();
-        RadioGroup::new("mcp-client-group")
-            .aria_label("AI harness")
-            .axis(Axis::Horizontal)
-            .flex()
-            // Every harness that can connect does not fit one row.
-            .flex_wrap()
-            .gap_1()
-            .children(McpClient::all().into_iter().map(|client| {
-                let select = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.select_client(client, cx);
-                });
-                choice(
-                    crate::features::agent_facts::client_element_id("mcp-client-option", client),
-                    client.label(),
-                    Some(client) == self.client,
-                    false,
-                    cx,
-                )
-                .h(px(CONTROL_HEIGHT))
-                .px_3()
-                .flex()
-                .items_center()
-                .text_sm()
-                .on_change(move |_, event, window, cx| select(event, window, cx))
-                // The mark beside the name, as on the setup step: most marks aren't known well
-                // enough to stand alone.
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(harness_icon(client.harness(), is_dark))
-                        .child(client.label()),
-                )
-            }))
-    }
-
-    fn render_setup_command_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
-        let open = self.setup_command_open;
-        h_flex().child(
-            app_button("mcp-show-setup-command", ButtonRole::Neutral)
-                .label(if open {
-                    HIDE_SETUP_COMMAND
-                } else {
-                    SHOW_SETUP_COMMAND
-                })
-                .aria_expanded(open)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.setup_command_open = !this.setup_command_open;
-                    cx.notify();
-                })),
-        )
-    }
-
-    fn render_connection_status(
-        client: McpClient,
-        connection: Option<McpConnection>,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        connection.map_or_else(
-            || {
-                status_line(
-                    "mcp-connection-status",
-                    "Checking",
-                    Tone::Neutral,
-                    IconName::LoaderCircle,
-                    cx,
-                )
-                .into_any_element()
-            },
-            |connection| {
-                let (label, tone) = agents_settings::mcp_connection_status(client, connection);
-                let icon = tone.icon();
-                status_line("mcp-connection-status", label, tone, icon, cx).into_any_element()
-            },
-        )
-    }
-
-    fn render_connect_button(
-        &self,
-        client: McpClient,
-        connection: Option<McpConnection>,
-        cx: &Context<Self>,
-    ) -> Option<impl IntoElement> {
-        let cli_ready = self
-            .actions
-            .cli()
-            .is_some_and(agents_settings::cli_runs_kitling);
-        connect_client_button(
-            "mcp-connect",
+    /// One harness: Connected, or Connect. What else its settings say is a line under its name.
+    fn render_client_row(&self, client: McpClient, cx: &Context<Self>) -> AnyElement {
+        let id = |prefix: &str| agent_facts::client_element_id(prefix, client);
+        let facts = self.actions.facts();
+        let connection = facts.map(|facts| facts.connection(client));
+        let cli = self.actions.cli();
+        let status = |connection: McpConnection| {
+            let (label, tone) = agents_settings::mcp_connection_status(client, connection);
+            let icon = tone.icon();
+            status_line(id("mcp-connection-status"), label, tone, icon, cx).into_any_element()
+        };
+        let checking = connection.is_none().then(|| {
+            status_line(
+                id("mcp-connection-status"),
+                "Checking",
+                Tone::Neutral,
+                IconName::LoaderCircle,
+                cx,
+            )
+            .into_any_element()
+        });
+        let (short, problem) = match connection {
+            None => (checking, None),
+            Some(McpConnection::Connected) => (Some(status(McpConnection::Connected)), None),
+            Some(McpConnection::NotConnected) => (None, None),
+            Some(other) => (None, Some(status(other))),
+        };
+        let connect = connect_client_button(
+            id("mcp-connect"),
             client,
-            cli_ready,
+            cli.is_some_and(agents_settings::cli_runs_kitling),
             connection,
             self.actions.connecting(),
             cx.listener(move |this, _, _, cx| this.connect(client, cx)),
-        )
-        .map(gpui_component::Sizable::small)
+        );
+        let open = self.manual_setup == Some(client);
+        let manual = disclosure_button(id("mcp-manual-setup"), MANUAL_SETUP, open, cx)
+            .accessibility_label(format!("{MANUAL_SETUP} for {}", client.label()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.manual_setup = (!open).then_some(client);
+                cx.notify();
+            }));
+        v_flex()
+            .gap_3()
+            .child(
+                SettingRow::new(id("mcp-client-row"), client.label())
+                    .leading(harness_icon(client.harness(), cx.theme().mode.is_dark()))
+                    .when_some(problem, SettingRow::description)
+                    .field(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .children(short)
+                            .child(manual)
+                            .children(connect),
+                    ),
+            )
+            .when_some(self.actions.connect_error(client), |this, error| {
+                this.child(status_line(
+                    id("mcp-connect-error"),
+                    error,
+                    Tone::Error,
+                    IconName::TriangleAlert,
+                    cx,
+                ))
+            })
+            .when(open, |this| {
+                this.child(self.render_manual_setup(client, cx))
+            })
+            .into_any_element()
     }
 
-    fn render_mcp_settings(&self, client: McpClient, cx: &Context<Self>) -> impl IntoElement {
+    /// The command to run or the config to paste, for connecting `client` by hand.
+    fn render_manual_setup(&self, client: McpClient, cx: &Context<Self>) -> impl IntoElement {
         let facts = self.actions.facts();
-        let connection = facts.map(|facts| facts.connection(client));
-        let status = Self::render_connection_status(client, connection, cx);
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(agents_settings::mcp_instruction(
+                        client,
+                        facts.and_then(|facts| facts.settings_path(client)),
+                        crate::routes::resources::resource_presenters::display_home(cx).as_deref(),
+                    )),
+            )
+            .child(mcp_snippet_box(
+                "mcp-snippet",
+                "mcp-snippet-copy",
+                client,
+                cx,
+            ))
+            .when(client.uses_settings_file(), |this| {
+                this.child(
+                    h_flex().child(
+                        app_button("open-mcp-config", ButtonRole::Neutral)
+                            .label("Open config file")
+                            .on_click(move |_, window, cx| {
+                                agent_facts::open_settings_file(client, window, cx);
+                            }),
+                    ),
+                )
+            })
+    }
+
+    fn render_mcp_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let cli = self.actions.cli();
-        let cli_missing = cli.and_then(agents_settings::cli_missing_note);
-        let connect = self.render_connect_button(client, connection, cx);
-        let connect_error = self.actions.connect_error(client);
-        let steps = agents_settings::shows_connection_steps(cli);
-        // A connected harness needs no setup: the command stays behind a closed disclosure.
-        let connected = connection == Some(McpConnection::Connected);
-        let steps_open = steps && (!connected || self.setup_command_open);
         // Installing comes first when it can; a build without the tool only says so.
         let (cli_tone, cli_icon) = if matches!(cli, Some(CliInstall::Unavailable)) {
             (Tone::Neutral, IconName::Info)
         } else {
             (Tone::Warning, IconName::TriangleAlert)
         };
+        let clients = Self::installed_clients(cx);
+        let mut rows = match &clients {
+            None => vec![muted_line("mcp-looking", "Checking", cx).into_any_element()],
+            Some(clients) if clients.is_empty() => {
+                vec![muted_line("mcp-no-harness", NONE_FOUND_NOTE, cx).into_any_element()]
+            }
+            // A build without the tool can connect nothing: the note alone says so.
+            Some(_) if !agents_settings::shows_connection_steps(cli) => Vec::new(),
+            Some(clients) => clients
+                .iter()
+                .map(|client| self.render_client_row(*client, cx))
+                .collect(),
+        };
+        if clients.is_some_and(|clients| !clients.is_empty()) {
+            rows.extend(cli.and_then(agents_settings::cli_missing_note).map(|note| {
+                status_line("mcp-needs-cli", note, cli_tone, cli_icon, cx).into_any_element()
+            }));
+        }
         settings_panel("MCP connection")
-        .description("Your AI harnesses use your Library through Kitling’s MCP server while Kitling is open.")
-        .child(
-            v_flex()
-                .id("mcp-setup")
-                .gap_3()
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(self.render_client_choice(cx))
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1()
-                                .child(status)
-                                .when_some(connect, gpui::ParentElement::child)
-                                .child(
-                                    icon_button(
-                                        "mcp-check-again",
-                                        "Check again",
-                                        IconName::Redo2,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
-                                ),
-                        ),
-                )
-                .when(steps && connected, |this| {
-                    this.child(self.render_setup_command_toggle(cx))
-                })
-                .when(steps_open, |this| {
-                    this.child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(agents_settings::mcp_instruction(
-                                client,
-                                facts.and_then(|facts| facts.settings_path(client)),
-                                crate::routes::resources::resource_presenters::display_home(cx)
-                                    .as_deref(),
-                            )),
-                    )
-                    .child(mcp_snippet_box("mcp-snippet", "mcp-snippet-copy", client, cx))
-                })
-                .when(steps_open && client.uses_settings_file(), |this| {
-                    this.child(
-                        h_flex().child(
-                            app_button("open-mcp-config", ButtonRole::Neutral)
-                                .label("Open config file")
-                                .on_click(move |_, window, cx| {
-                                    agent_facts::open_settings_file(client, window, cx);
-                                }),
-                        ),
-                    )
-                })
-                .when_some(connect_error, |this, error| {
-                    this.child(status_line(
-                        "mcp-connect-error",
-                        error,
-                        Tone::Error,
-                        IconName::TriangleAlert,
-                        cx,
-                    ))
-                })
-                .when_some(cli_missing, |this, note| {
-                    this.child(status_line("mcp-needs-cli", note, cli_tone, cli_icon, cx))
-                }),
-        )
+            .action(
+                icon_button("mcp-check-again", "Check again", IconName::Redo2, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
+            )
+            .children(rows.into_iter().enumerate().flat_map(|(index, row)| {
+                (index > 0)
+                    .then(|| Separator::horizontal().into_any_element())
+                    .into_iter()
+                    .chain([row])
+            }))
     }
 }
 
@@ -327,10 +294,7 @@ impl Render for AgentSetupView {
             .when(cli_included, |this| {
                 this.child(self.render_cli_settings(cx))
             })
-            .children(
-                self.client
-                    .map(|client| self.render_mcp_settings(client, cx)),
-            )
+            .child(self.render_mcp_settings(cx))
     }
 }
 
@@ -367,9 +331,19 @@ mod tests {
 
     #[gpui::test]
     fn settings_offers_connect_while_not_connected(cx: &mut gpui::TestAppContext) {
-        use crate::test_harness::{TempLibrary, open_library, settle_library};
+        use crate::test_harness::{
+            Connections, TempLibrary, install_harness_stub, open_library_at_home, settle_library,
+        };
+        use domain::harness::HarnessId;
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-        let (shell, cx) = open_library(cx, &library);
+        let home = tempfile::tempdir().unwrap_or_else(|error| panic!("home: {error}"));
+        install_harness_stub(home.path(), "claude");
+        let (shell, cx) = open_library_at_home(cx, &library, home.path(), [HarnessId::ClaudeCode]);
+        let host = desktop_app::host::Host {
+            agent_setup: Connections::with([]),
+            ..desktop_app::host::Host::inert()
+        };
+        cx.update(|_, cx| host.install(cx));
         shell.update_in(cx, |shell, window, cx| {
             shell.open_settings_page(SettingsPage::Agents, window, cx);
         });
@@ -380,8 +354,13 @@ mod tests {
         settle_library(cx);
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
-            let connect = desktop_ui::rendered_node(window, "mcp-connect");
+            let connect = desktop_ui::rendered_node(window, "mcp-connect-claude-code");
             assert_eq!(connect.label(), Some("Connect Claude Code"));
+            assert!(
+                gpui_base::test_support::find(window, &[], &"mcp-client-row-cursor".into())
+                    .is_none(),
+                "one not on this Mac has no row"
+            );
         });
     }
 }

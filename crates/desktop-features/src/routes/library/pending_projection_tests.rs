@@ -1,10 +1,7 @@
 use super::*;
 use desktop_app::pending_changes::{ChangeEnd, PendingChanges};
 use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
-use engine::{
-    queries::ResourcePageRequest,
-    read_models::{ResourceListEntry, TagMember},
-};
+use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};
 use std::collections::BTreeSet;
 
 fn id(name: &str) -> ResourceId {
@@ -303,45 +300,4 @@ fn sources_lose_their_members_being_deleted() {
 
     let (changes, _) = pending(&[member.as_str(), "second"], Expected::Deleted);
     assert!(project_sources(&sources, &changes.snapshot()).is_empty());
-}
-
-#[test]
-fn tag_counts_lose_deletions_and_members_show_a_turn_off() {
-    let member = |name: &str| TagMember {
-        resource_id: id(name),
-        name: name.to_owned(),
-        kind: domain::resource::ResourceKind::Skill,
-        off: false,
-    };
-    let tags = vec![
-        TagSummary {
-            name: "imported".to_owned(),
-            resource_count: 3,
-            switchable: vec![member("a"), member("b")],
-            idle_tokens: None,
-        },
-        TagSummary {
-            name: "solo".to_owned(),
-            resource_count: 1,
-            switchable: vec![member("c")],
-            idle_tokens: None,
-        },
-    ];
-    // An Instruction carries `imported` too: the list names its tags.
-    let mut page = page(&[]);
-    page.entries = vec![entry(
-        "instruction",
-        domain::resource::ResourceKind::Instruction,
-    )];
-
-    let (changes, _) = pending(&["a", "c", "instruction"], Expected::Deleted);
-    let projected = project_tags(&tags, Some(&page), &changes.snapshot());
-    assert_eq!(projected.len(), 1, "a tag left with none goes");
-    assert_eq!(projected[0].resource_count, 1);
-    assert_eq!(projected[0].switchable, vec![member("b")]);
-
-    let (changes, _) = pending(&["a", "b"], Expected::Off(true));
-    let projected = project_tags(&tags, None, &changes.snapshot());
-    assert!(projected[0].switchable.iter().all(|member| member.off));
-    assert_eq!(projected[0].resource_count, 3);
 }

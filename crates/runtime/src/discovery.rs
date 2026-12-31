@@ -11,6 +11,7 @@
 use crate::catalog::{CatalogTransport, FetchError, FetchLimits, read_capped};
 use chrono::NaiveDate;
 use domain::discover_link::DiscoverLink;
+use domain::skill_frontmatter::frontmatter_description;
 use domain::trust::visible_text;
 use domain::upstream::ProposedSource;
 use harnesses::spec::codec::{MARKDOWN_FRONTMATTER, codec_or_passthrough};
@@ -40,6 +41,8 @@ const MAX_SKILLS_LISTED: usize = 200;
 pub struct Instructions {
     /// Its Markdown, without frontmatter. Untrusted: hidden characters show as their code points.
     pub text: String,
+    /// The whole description from its frontmatter, which the directory may list cut short.
+    pub description: Option<String>,
     pub shortened: bool,
 }
 
@@ -341,6 +344,7 @@ fn list_skills(tree: &RepositoryTree, entry: &DirectoryEntry) -> Instructions {
             .map(|(name, path)| format!("- [{name}]({page}/blob/HEAD/{path})"))
             .collect::<Vec<_>>()
             .join("\n"),
+        description: None,
         shortened,
     }
 }
@@ -403,6 +407,9 @@ fn parse_instructions(mut bytes: Vec<u8>) -> Instructions {
             .map(|line| visible_text(&line.replace('\t', "    ")))
             .collect::<Vec<_>>()
             .join("\n"),
+        description: frontmatter_description(&content).map(|description| {
+            visible_text(&description.split_whitespace().collect::<Vec<_>>().join(" "))
+        }),
         shortened,
     }
 }
@@ -650,6 +657,20 @@ mod tests {
             "# Title\n\nFirst    part⟦U+200B⟧\n[link](https://x)"
         );
         assert!(!read.shortened);
+    }
+
+    #[test]
+    fn instructions_carry_their_whole_description() {
+        let described = |content: &str| parse_instructions(content.as_bytes().to_vec()).description;
+        assert_eq!(
+            described(
+                "---\nname: a\ndescription: >\n  Finds skills.\n  Use it\u{200b} often.\n---\n# A"
+            )
+            .as_deref(),
+            Some("Finds skills. Use it⟦U+200B⟧ often.")
+        );
+        assert_eq!(described("---\nname: a\n---\n# A"), None);
+        assert_eq!(described("# A"), None);
     }
 
     #[test]

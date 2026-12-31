@@ -815,7 +815,12 @@ impl ResourceRoute {
     }
 
     /// Says which harnesses the save did not reach because they keep a different version.
+    /// Suppressed when the detail pane is open, since its inline warning already shows the
+    /// conflict and its Review action.
     fn warn_of_other_versions(&self, cx: &mut Context<Self>) {
+        if self.selection.read(cx).inspector_visible() {
+            return;
+        }
         let Some(((warning, index), window)) = self
             .selected_detail()
             .and_then(saved_beside_another_version)

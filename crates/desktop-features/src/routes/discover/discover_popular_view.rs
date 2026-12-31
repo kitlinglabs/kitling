@@ -1,31 +1,28 @@
-//! Popular: the Kitling directory, one card per repository, ordered by one public number.
+//! Popular: the Kitling directory, one row per repository, ordered by one public number.
 //!
-//! It shares the search's results, so its cards' focus, ↑/↓, Show more, and detail are the
+//! It shares the search's results, so its rows' focus, ↑/↓, Show more, and detail are the
 //! search's; only the heading above them, and a bundle's own page, are its own.
 
-use super::discover_layout::{TileSize, Trust};
+use super::discover_layout::Trust;
 use super::discover_picks::POPULAR_ROWS;
 use super::discover_presenters::{
-    CHECK_BEFORE_INSTALL_ALL, NOT_REVIEWED_BY_KITLING, POPULAR, POPULAR_SORTS, SORT, SORT_TIP,
-    bundle_number, bundle_preview, collection_line, install_all_count, show_more_page_label,
-    skills_heading, sort_label,
+    CHECK_BEFORE_INSTALL_ALL, NOT_REVIEWED_BY_KITLING, POPULAR, POPULAR_SORTS, SORT_TIP,
+    bundle_number, collection_line, install_all_count, show_more_page_label, skills_heading,
+    sort_label,
 };
 use super::discover_search::DiscoverResult;
 use super::discover_view::{
     DISCOVER_RESULTS_CONTEXT, DiscoverView, DiscoverViewEvent, RepositoryInstall, bundle_install,
     flag_pills,
 };
-use crate::features::menu::checked_items;
-use crate::features::menu::filter_button;
+use crate::features::menu::{self, checked_items, sort_button};
 use crate::routes::discover::sources::add_from_git::GETTING_FILES;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
 use domain::trust::visible_text;
-use gpui::{AnyElement, Context, ElementId, Role, SharedString, div, prelude::*, px};
-use gpui_component::{
-    Disableable as _, IconName, StyledExt as _, h_flex, menu::DropdownMenu as _, v_flex,
-};
+use gpui::{AnyElement, Context, ElementId, Role, SharedString, prelude::*, px};
+use gpui_component::{Disableable as _, StyledExt as _, h_flex, menu::DropdownMenu as _, v_flex};
 use runtime::discovery::Bundle;
 use std::sync::Arc;
 
@@ -43,10 +40,9 @@ impl DiscoverView {
     pub(super) fn sort_menu(&self, cx: &Context<Self>) -> AnyElement {
         let selected = self.picks.read(cx).sort();
         let state = self.picks.downgrade();
-        filter_button("discover-sort", sort_label(selected), cx)
-            .icon(IconName::ChevronsUpDown)
+        sort_button("discover-sort", sort_label(selected), false, cx)
             .tooltip(SORT_TIP)
-            .accessibility_label(format!("{SORT}: {}", sort_label(selected)))
+            .accessibility_label(menu::sort_label(sort_label(selected)))
             .dropdown_menu(move |menu, _, _| {
                 checked_items(
                     menu,
@@ -81,9 +77,12 @@ impl DiscoverView {
         label: &'static str,
         cx: &Context<Self>,
     ) -> AnyElement {
-        self.card_grid(
+        Self::row_list(
             "discover-popular",
-            results.iter().map(|result| self.result_row(result, cx)),
+            results
+                .iter()
+                .enumerate()
+                .map(|(index, result)| self.result_item(result, index == 0, cx)),
         )
         .key_context(DISCOVER_RESULTS_CONTEXT)
         .role(Role::Group)
@@ -161,13 +160,12 @@ impl DiscoverView {
                 .flex_wrap()
                 .gap(px(14.))
                 .items_start()
-                .child(Self::tile(&identity, TileSize::Page, cx))
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w(px(160.))
                         .gap(px(4.))
-                        .child(Self::heading(identity.clone()))
+                        .child(Self::heading(identity))
                         .child(
                             h_flex()
                                 .gap_2()
@@ -178,8 +176,7 @@ impl DiscoverView {
                                     cx,
                                 ))
                                 .child(Self::stat(&bundle_number(bundle, sort), cx)),
-                        )
-                        .child(div().pt_1().text_sm().child(bundle_preview(bundle))),
+                        ),
                 )
                 .child(
                     h_flex()
@@ -220,7 +217,6 @@ impl DiscoverView {
                             .iter()
                             .enumerate()
                             .map(|(index, result)| self.result_item(result, index == 0, cx)),
-                        cx,
                     )
                     .key_context(DISCOVER_RESULTS_CONTEXT)
                     .role(Role::Group)

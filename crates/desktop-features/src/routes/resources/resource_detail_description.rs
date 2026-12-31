@@ -1,18 +1,18 @@
-//! The detail pane's Resource description: read (a long one clamped to two lines behind Show
-//! more), or, while Edit is on, a bordered field.
+//! The detail pane's Resource description, the muted lead line under the chips: read (a long
+//! one clamped to two lines behind Show more), or, while Edit is on, a bordered field.
 
+use crate::features::document_canvas::CONTROL_GLYPH_INSET;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     RESOURCE_CONTENT_BODY_FONT_SIZE_PX, RESOURCE_CONTENT_LINE_HEIGHT_PX,
 };
 use desktop_ui::primitives::button::disclosure_button;
-use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::text_line;
 use domain::resource::ResourceKind;
 use gpui::{App, Entity, SharedString, WeakEntity, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _,
+    ActiveTheme as _, h_flex,
     input::{Textarea, TextareaState},
     v_flex,
 };
@@ -22,13 +22,6 @@ const CLAMP_AFTER_CHARS: usize = 135;
 const CLAMPED_LINES: usize = 2;
 const SHOW_MORE: &str = "Show more";
 const SHOW_LESS: &str = "Show less";
-
-const fn description_label(kind: ResourceKind) -> &'static str {
-    match kind {
-        ResourceKind::Skill | ResourceKind::Agent => "When agents use this",
-        ResourceKind::Command | ResourceKind::Instruction => "Description",
-    }
-}
 
 const fn empty_description(kind: ResourceKind) -> &'static str {
     match kind {
@@ -71,18 +64,6 @@ impl ResourceDescriptionSnapshot {
     }
 }
 
-/// A detail section's label, a level 3 heading under the Resource's name.
-pub(super) fn section_label(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement {
-    heading(id, text, 3)
-        .debug_selector(move || id.to_owned())
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-}
-
-fn label(kind: ResourceKind, cx: &App) -> impl IntoElement {
-    section_label("resource-description-label", description_label(kind), cx)
-}
-
 fn render_reading(snapshot: ResourceDescriptionSnapshot, cx: &App) -> gpui::AnyElement {
     let ResourceDescriptionSnapshot {
         value,
@@ -98,7 +79,6 @@ fn render_reading(snapshot: ResourceDescriptionSnapshot, cx: &App) -> gpui::AnyE
         .test_support()
         .w_full()
         .gap_1()
-        .child(label(kind, cx))
         .child(
             text_line(
                 "resource-description-summary",
@@ -112,11 +92,7 @@ fn render_reading(snapshot: ResourceDescriptionSnapshot, cx: &App) -> gpui::AnyE
             .w_full()
             .text_size(px(RESOURCE_CONTENT_BODY_FONT_SIZE_PX))
             .line_height(px(RESOURCE_CONTENT_LINE_HEIGHT_PX))
-            .text_color(if empty {
-                cx.theme().muted_foreground
-            } else {
-                cx.theme().foreground
-            })
+            .text_color(cx.theme().muted_foreground)
             // Clamped, the label still carries the whole description.
             .when(long && !expanded, |this| {
                 this.line_clamp(CLAMPED_LINES).text_ellipsis()
@@ -124,7 +100,7 @@ fn render_reading(snapshot: ResourceDescriptionSnapshot, cx: &App) -> gpui::AnyE
         )
         .when(long, |this| {
             this.child(
-                div().child(
+                h_flex().ml(px(-CONTROL_GLYPH_INSET)).child(
                     disclosure_button(
                         "resource-description-disclosure",
                         if expanded { SHOW_LESS } else { SHOW_MORE },
@@ -144,22 +120,16 @@ fn render_reading(snapshot: ResourceDescriptionSnapshot, cx: &App) -> gpui::AnyE
         .into_any_element()
 }
 
-fn render_editing(input: &Entity<TextareaState>, kind: ResourceKind, cx: &App) -> gpui::AnyElement {
-    v_flex()
+fn render_editing(input: &Entity<TextareaState>) -> gpui::AnyElement {
+    div()
+        .id("resource-description-editor")
+        .debug_selector(|| "resource-description-editor".to_owned())
         .w_full()
-        .gap_1()
-        .child(label(kind, cx))
         .child(
-            div()
-                .id("resource-description-editor")
-                .debug_selector(|| "resource-description-editor".to_owned())
-                .w_full()
-                .child(
-                    Textarea::new(input)
-                        .aria_label("Resource description")
-                        .appearance(true)
-                        .w_full(),
-                ),
+            Textarea::new(input)
+                .aria_label("Resource description")
+                .appearance(true)
+                .w_full(),
         )
         .into_any_element()
 }
@@ -169,7 +139,7 @@ pub(super) fn render_resource_description(
     cx: &App,
 ) -> gpui::AnyElement {
     if snapshot.editing {
-        render_editing(&snapshot.input, snapshot.kind, cx)
+        render_editing(&snapshot.input)
     } else {
         render_reading(snapshot, cx)
     }

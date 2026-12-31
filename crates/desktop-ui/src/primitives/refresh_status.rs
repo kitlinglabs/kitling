@@ -11,7 +11,7 @@ enum State {
 
 /// A refresh in flight or failed, drawn beside the content it refreshes, which stays.
 ///
-/// One muted line, announced as a status named by its message: a spinner and "Updating…"
+/// One muted line, announced as a status named by its message: a spinner and "Updating"
 /// while it runs, or the failure and a quiet retry. When to show the spinner (for example only
 /// after a short delay) is the caller's decision.
 #[derive(gpui::IntoElement)]
@@ -61,7 +61,7 @@ impl RenderOnce for RefreshStatus {
             State::Updating => line
                 .gap_1p5()
                 .child(Spinner::new().small().color(muted))
-                .child(format!("{}…", self.message)),
+                .child(self.message),
             State::Failed { retry } => line
                 .gap_2()
                 .child(
