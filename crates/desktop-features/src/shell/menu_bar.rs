@@ -6,8 +6,8 @@
 //! library types.
 
 use gpui::{
-    App, BorrowAppContext, Global, Subscription, SystemNotification, SystemNotificationAction,
-    SystemNotificationResponse, Task, ThermalState,
+    App, BorrowAppContext, Global, SharedString, Subscription, SystemNotification,
+    SystemNotificationAction, SystemNotificationResponse, Task, ThermalState,
 };
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,7 @@ use crate::shell::desktop_shell::LibraryFreshness;
 use desktop_app::setup_stage::{SetupStage, SetupStageModel};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::{LibrarySubscription, LibrarySubscriptionInterest};
+use domain::identifiers::ResourceId;
 use runtime::errors::SupervisorError;
 use runtime::outcomes::LibraryStatusUpdate;
 
@@ -642,6 +643,12 @@ const OPEN_ACTION: &str = "kitling.notification.open";
 /// The notification about interrupted changes alone, which opens where they are reviewed.
 const INTERRUPTED_TAG: &str = "kitling-interrupted";
 
+/// The notification about several items that need a fix, which opens the list.
+const ATTENTION_TAG: &str = "kitling-attention";
+
+/// The one about a single item, whose id follows and which it opens.
+const ATTENTION_ITEM_PREFIX: &str = "kitling-attention-item-";
+
 /// Handles a click on a Kitling notification, or on its action button, whether it came from
 /// Notification Center or from the in-window toast shown when macOS won't deliver it: brings
 /// the window forward (opening one from the menu bar) and shows what the notification is about.
@@ -671,7 +678,13 @@ fn notification_action(response: &SystemNotificationResponse) -> Option<Box<dyn 
         Box::new(crate::actions::ShowDiscover)
     } else if response.tag == INTERRUPTED_TAG {
         Box::new(crate::actions::ShowInterruptedChanges)
-    } else if response.tag == "kitling-attention"
+    } else if let Some(resource_id) = response
+        .tag
+        .strip_prefix(ATTENTION_ITEM_PREFIX)
+        .and_then(|id| ResourceId::try_new(id.to_owned()).ok())
+    {
+        Box::new(crate::actions::ShowResource(resource_id))
+    } else if response.tag == ATTENTION_TAG
         || response.tag == "kitling-host-error"
         || response.tag == LIBRARY_UNAVAILABLE_TAG
         || response.action_id.as_deref() == Some(OPEN_ACTION)
@@ -770,6 +783,8 @@ fn decode_status_icon() -> Result<(Vec<u8>, u32, u32), MenuBarError> {
 pub(crate) struct AttentionNames {
     names: Vec<String>,
     total: usize,
+    /// The item, when it is the only one.
+    only: Option<ResourceId>,
 }
 
 impl AttentionNames {
@@ -777,6 +792,7 @@ impl AttentionNames {
         Self {
             names: read_model.attention_names.clone(),
             total: read_model.attention_resource_count,
+            only: read_model.attention_resource.clone(),
         }
     }
 }
@@ -785,24 +801,26 @@ fn sparse_notification_payload(
     notification: SparseNotification,
     named: &AttentionNames,
 ) -> SystemNotification {
-    let (tag, title, body): (&str, String, String) = match notification {
+    let (tag, title, body): (SharedString, String, String) = match notification {
         SparseNotification::AttentionRaised(snapshot) => {
             let (title, body) = attention_copy(snapshot, named);
             let tag = if snapshot.item_count() == 0 {
-                INTERRUPTED_TAG
+                INTERRUPTED_TAG.into()
+            } else if let Some(resource_id) = &named.only {
+                format!("{ATTENTION_ITEM_PREFIX}{resource_id}").into()
             } else {
-                "kitling-attention"
+                ATTENTION_TAG.into()
             };
             (tag, title, body)
         }
         SparseNotification::HostErrorRaised => (
-            "kitling-host-error",
+            "kitling-host-error".into(),
             "Kitling refresh needs attention".to_owned(),
             "Open Kitling to check your Library and AI harnesses.".to_owned(),
         ),
     };
     SystemNotification {
-        tag: tag.into(),
+        tag,
         title: title.into(),
         body: body.into(),
         actions: vec![SystemNotificationAction {
@@ -1157,6 +1175,35 @@ mod tests {
     }
 
     #[test]
+    fn open_goes_to_the_only_item_that_needs_a_fix() -> Result<(), Box<dyn std::error::Error>> {
+        let deploy = domain::identifiers::ResourceId::try_new("deploy-id".to_owned())?;
+        let opened = |only| {
+            let notification = sparse_notification_payload(
+                SparseNotification::AttentionRaised(NotificationSnapshot {
+                    attention_count: 1,
+                    recovery_count: 0,
+                    has_error: false,
+                }),
+                &AttentionNames {
+                    names: vec!["deploy".to_owned()],
+                    total: 1,
+                    only,
+                },
+            );
+            super::notification_action(&super::SystemNotificationResponse {
+                tag: notification.tag,
+                action_id: Some(notification.actions[0].id.clone()),
+            })
+        };
+        assert!(
+            opened(Some(deploy.clone()))
+                .is_some_and(|action| { action.partial_eq(&crate::actions::ShowResource(deploy)) })
+        );
+        assert!(opened(None).is_some_and(|action| action.partial_eq(&super::ShowSkills)));
+        Ok(())
+    }
+
+    #[test]
     fn the_attention_notification_names_the_first_items() {
         let title = |names: &[&str], total: usize, recovery_count: usize| {
             sparse_notification_payload(
@@ -1168,6 +1215,7 @@ mod tests {
                 &AttentionNames {
                     names: names.iter().map(|name| (*name).to_owned()).collect(),
                     total,
+                    only: None,
                 },
             )
             .title

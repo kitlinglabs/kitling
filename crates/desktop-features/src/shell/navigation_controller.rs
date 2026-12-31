@@ -16,9 +16,9 @@ use crate::{
     actions::NavigateForward, actions::NewPrompt, actions::ReportProblem, actions::ReturnToLibrary,
     actions::RevealDiscover, actions::ShowAbout, actions::ShowAgents, actions::ShowCommands,
     actions::ShowContexts, actions::ShowDiscover, actions::ShowEvals, actions::ShowInstructions,
-    actions::ShowInterruptedChanges, actions::ShowPrompts, actions::ShowSettings,
-    actions::ShowSetup, actions::ShowSkills, actions::ShowUpdatedSource, actions::ShowUsage,
-    actions::ShowVersionHistory, actions::SkipSetup,
+    actions::ShowInterruptedChanges, actions::ShowPrompts, actions::ShowResource,
+    actions::ShowSettings, actions::ShowSetup, actions::ShowSkills, actions::ShowUpdatedSource,
+    actions::ShowUsage, actions::ShowVersionHistory, actions::SkipSetup,
 };
 use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupSession, SetupState};
@@ -665,6 +665,15 @@ impl KitlingDesktop {
             Some(resource_id) => self.open_resource(resource_id, window, cx),
             None => self.show_skills(&ShowSkills, window, cx),
         }
+    }
+
+    pub(crate) fn show_resource(
+        &mut self,
+        action: &ShowResource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_resource(action.0.clone(), window, cx);
     }
 
     pub(crate) fn show_version_history_of(

@@ -389,6 +389,8 @@ pub struct LibraryAttention {
     pub count: usize,
     pub names: Vec<String>,
     pub resource_count: usize,
+    /// The Resource counted, when it is the only one.
+    pub only_resource: Option<ResourceId>,
     /// `Outdated` copies left out of `count` because an [`AwaitedDelivery`] covers them.
     pub awaiting_delivery_count: usize,
 }
@@ -400,6 +402,7 @@ pub struct LibraryReadModel {
     pub attention_count: usize,
     pub attention_names: Vec<String>,
     pub attention_resource_count: usize,
+    pub attention_resource: Option<ResourceId>,
     /// `Outdated` copies left out of `attention_count` because an [`AwaitedDelivery`] covers
     /// them.
     pub awaiting_delivery_count: usize,

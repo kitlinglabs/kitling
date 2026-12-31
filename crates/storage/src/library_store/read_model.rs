@@ -60,6 +60,7 @@ impl LibraryStore {
             attention_count: attention.count,
             attention_names: attention.names,
             attention_resource_count: attention.resource_count,
+            attention_resource: attention.only_resource,
             awaiting_delivery_count: attention.awaiting_delivery_count,
             projects,
             global_instructions,

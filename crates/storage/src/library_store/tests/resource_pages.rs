@@ -557,6 +557,7 @@ fn an_outdated_copy_awaiting_delivery_needs_no_attention() -> Result<(), Box<dyn
                 count: model.attention_count,
                 names: model.attention_names.clone(),
                 resource_count: model.attention_resource_count,
+                only_resource: model.attention_resource.clone(),
                 awaiting_delivery_count: model.awaiting_delivery_count,
             }
         );
@@ -1145,6 +1146,7 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
     assert_eq!(unscoped_model.installed_target_count, 2);
     assert_eq!(unscoped_model.attention_count, 1);
     assert_eq!(unscoped_model.attention_names, ["Code Review"]);
+    assert!(unscoped_model.attention_resource.is_some());
     let unscoped_page =
         store.indexed_resource_page(&ResourcePageRequest::new(0, 25, "", None), None)?;
     assert_eq!(
@@ -1159,6 +1161,7 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
     assert_eq!(scoped_model.installed_target_count, 1);
     assert_eq!(scoped_model.attention_count, 0);
     assert!(scoped_model.attention_names.is_empty());
+    assert_eq!(scoped_model.attention_resource, None);
     assert_eq!(
         store.attention(&AwaitedDelivery::Nothing, Some(&active))?,
         LibraryAttention::default()

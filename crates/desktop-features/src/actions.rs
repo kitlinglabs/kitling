@@ -93,6 +93,10 @@ pub(crate) struct ShowUpdatedSource(pub(crate) domain::identifiers::UpstreamSour
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = kitling, no_json)]
+pub(crate) struct ShowResource(pub(crate) domain::identifiers::ResourceId);
+
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = kitling, no_json)]
 pub(crate) struct ShowVersionHistory(pub(crate) domain::identifiers::ResourceId);
 
 /// Opens an approval link (`kitling://approval/<id>`) the app was asked to open: shows where its

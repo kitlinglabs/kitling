@@ -727,6 +727,7 @@ impl KitlingDesktop {
             .on_action(cx.listener(Self::show_usage))
             .on_action(cx.listener(Self::show_evals))
             .on_action(cx.listener(Self::show_updated_source))
+            .on_action(cx.listener(Self::show_resource))
             .on_action(cx.listener(Self::show_version_history_of))
             .on_action(cx.listener(
                 |this, action: &crate::actions::OpenApprovalLink, window, cx| {

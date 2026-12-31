@@ -311,6 +311,7 @@ pub(super) fn leave_out_awaited_copies(
             read_model.attention_count = attention.count;
             read_model.attention_names = attention.names;
             read_model.attention_resource_count = attention.resource_count;
+            read_model.attention_resource = attention.only_resource;
             read_model.awaiting_delivery_count = attention.awaiting_delivery_count;
         }
         Err(error) => tracing::warn!(

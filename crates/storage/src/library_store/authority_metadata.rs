@@ -201,22 +201,30 @@ pub(super) fn installation_attention(
             |row| row.get::<_, i64>(0),
         )
         .context("count resources needing attention")?;
-    let names = super::query_vec(
+    let named = super::query_vec(
         connection,
         &format!(
-            "SELECT name FROM resources WHERE id IN ({})
+            "SELECT id, name FROM resources WHERE id IN ({})
              ORDER BY name COLLATE NOCASE ASC, id ASC LIMIT ?3",
             needing_attention("?1", "?2")
         ),
         params![awaited, active, i64::try_from(limit).unwrap_or(i64::MAX)],
         "query resources needing attention",
-        |row| row.get(0),
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
     )?;
+    let only_resource = match named.as_slice() {
+        [(id, _)] if resource_count == 1 => Some(
+            domain::identifiers::ResourceId::try_new(id.clone())
+                .map_err(|error| LibraryError::Invalid(error.to_string()))?,
+        ),
+        _ => None,
+    };
     let awaiting_delivery_count = usize_from_i64(awaiting, "count of copies awaiting delivery")?;
     Ok(LibraryAttention {
         count: usize_from_i64(not_in_sync, "count of installations needing attention")?
             .saturating_sub(awaiting_delivery_count),
-        names,
+        names: named.into_iter().map(|(_, name)| name).collect(),
+        only_resource,
         resource_count: usize_from_i64(resource_count, "count of resources needing attention")?,
         awaiting_delivery_count,
     })
