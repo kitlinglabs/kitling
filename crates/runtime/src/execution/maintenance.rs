@@ -3,6 +3,7 @@
 
 use super::{ExecutionOutcome, LaneRuntime, log_rejected_admission};
 use crate::outcomes::{LibrarySourceUpdate, LibraryStatusUpdate};
+use crate::reconciliation_request::HarnessReconciliationRequest;
 use crate::scheduling::LibraryScheduler;
 use engine::{
     commands::{CommandResult, LibraryCommand},
@@ -98,7 +99,8 @@ pub(crate) fn execute_maintenance(
 ) -> ExecutionOutcome {
     match work {
         BackgroundLibraryMaintenance::Reconcile(request) => {
-            let outcome = execute_reconcile(coordinator, request);
+            let mut outcome = execute_reconcile(coordinator, request);
+            deliver_adopted_edits(scheduler, runtime, &mut outcome);
             admit_plugin_adoption(scheduler);
             outcome
         }
@@ -219,6 +221,31 @@ pub(crate) fn observed_activity(
             tracing::warn!(error = %error, "activity observation is unavailable");
             unavailable()
         }
+    }
+}
+
+/// Queues delivery to the other harnesses of each edit an observation took in from one, also when
+/// what the observation returned was superseded: the edit is the Library's version by then.
+fn deliver_adopted_edits(
+    scheduler: &LibraryScheduler,
+    runtime: &LaneRuntime,
+    outcome: &mut ExecutionOutcome,
+) {
+    let Some(delivery) = HarnessReconciliationRequest::resources(scheduler.adopted_edits().take())
+    else {
+        return;
+    };
+    log_rejected_admission(
+        scheduler.enqueue_harness_reconciliation_request(delivery),
+        "adopted_edit_delivery",
+    );
+    if let ExecutionOutcome::Maintenance(MaintenanceOutcome::Reconciled {
+        read_model: Some(LibraryStatusUpdate::Updated(read_model)),
+        ..
+    }) = outcome
+    {
+        // Not yet shared: the update was built just above.
+        super::writes::leave_out_awaited_copies(scheduler, runtime, Arc::make_mut(read_model));
     }
 }
 

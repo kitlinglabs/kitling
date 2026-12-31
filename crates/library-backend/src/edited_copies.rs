@@ -277,6 +277,7 @@ impl SqliteLibraryBackend {
                             self.edit_flow
                                 .forget(taken.iter().map(|receipt| &receipt.id));
                             pass.adopted = true;
+                            self.adopted_edits.record(resource.id.clone());
                         }
                         Err(error) => tracing::warn!(
                             resource_id = %resource.id,
@@ -369,6 +370,7 @@ impl SqliteLibraryBackend {
                         self.edit_flow
                             .forget(taken.iter().map(|receipt| &receipt.id));
                         pass.adopted = true;
+                        self.adopted_edits.record(resource.id.clone());
                     }
                     Err(error) => tracing::warn!(
                         resource_id = %resource.id,

@@ -178,6 +178,7 @@ impl LibraryRuntime {
         .with_awaited_delivery(scheduler.awaited_delivery())
         .with_taken_names(scheduler.taken_names())
         .with_project_changes(scheduler.project_changes())
+        .with_adopted_edits(scheduler.adopted_edits())
         // Kitling can't tell a person's edit to a harness copy from an agent's, so with agent
         // writes off (Settings › Agent access) an edit asks instead of being taken in.
         .with_edit_flow(runtime_edit_flow(harness_environment.home_dir()));

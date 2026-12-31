@@ -39,6 +39,7 @@ use storage::{
     library_store::{LibraryAttention, LibraryReadModel, LibraryStore, OperationLedgerState},
 };
 
+pub mod adopted_edits;
 mod agent_changes;
 pub mod awaited_delivery;
 mod backend;
@@ -203,6 +204,7 @@ pub struct SqliteLibraryBackend {
     awaited_delivery: awaited_delivery::SharedAwaitedDelivery,
     taken_names: taken_names::TakenNames,
     project_changes: project_changes::ProjectChanges,
+    adopted_edits: adopted_edits::AdoptedEdits,
     trash: trash::Trash,
     edit_flow: edit_flow::EditFlow,
     sync_guard: sync_guard::SyncGuard,
@@ -396,6 +398,7 @@ impl SqliteLibraryBackend {
             awaited_delivery: awaited_delivery::SharedAwaitedDelivery::default(),
             taken_names: taken_names::TakenNames::default(),
             project_changes: project_changes::ProjectChanges::default(),
+            adopted_edits: adopted_edits::AdoptedEdits::default(),
             trash,
             edit_flow: edit_flow::EditFlow::default(),
             sync_guard: sync_guard::SyncGuard::default(),
@@ -449,6 +452,12 @@ impl SqliteLibraryBackend {
     #[must_use]
     pub fn with_project_changes(mut self, changes: project_changes::ProjectChanges) -> Self {
         self.project_changes = changes;
+        self
+    }
+
+    #[must_use]
+    pub fn with_adopted_edits(mut self, adopted: adopted_edits::AdoptedEdits) -> Self {
+        self.adopted_edits = adopted;
         self
     }
 

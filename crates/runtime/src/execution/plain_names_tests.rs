@@ -2737,3 +2737,44 @@ fn a_tracked_skill_whose_linked_folder_waits_is_never_missing() -> TestResult {
     held.answer();
     Ok(())
 }
+
+#[test]
+fn an_edit_in_one_harness_reaches_the_others_by_itself() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Antigravity], |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", OWN_HEADING)?;
+    home.settle()?;
+    let edited = home.home.join(".gemini/config/skills/deploy/SKILL.md");
+    let other = home.home.join(".claude/skills/deploy/SKILL.md");
+    let content = std::fs::read_to_string(&edited)?.replace("Run the script.", "Run it twice.");
+    std::fs::write(&edited, &content)?;
+
+    let runtime = &home.harness.runtime;
+    let scheduler = home.harness.scheduler();
+    assert!(scheduler.enqueue_reconcile(
+        engine::library_runtime::ReconcileRequest::refresh_and_sources(
+            SourceRefreshRequest::full_scan(),
+        )
+    ));
+    let work = scheduler
+        .take_next_scheduled(LibraryExecutionClass::Maintenance)
+        .ok_or("the observation was not queued")?;
+    let ExecutionOutcome::Maintenance(MaintenanceOutcome::Reconciled {
+        read_model: Some(crate::outcomes::LibraryStatusUpdate::Updated(status)),
+        ..
+    }) = runtime.execute_scheduled(LibraryExecutionClass::Maintenance, work, false)
+    else {
+        return Err("the observation did not complete".into());
+    };
+    assert!(home.versions("deploy")?[0].contains("Run it twice."));
+    assert!(!std::fs::read_to_string(&other)?.contains("Run it twice."));
+    assert_eq!(
+        (status.attention_count, status.awaiting_delivery_count),
+        (0, 1),
+        "a copy about to be updated is nothing to fix: {:?}",
+        status.attention_names
+    );
+
+    runtime.run_until_idle();
+    assert!(std::fs::read_to_string(&other)?.contains("Run it twice."));
+    assert_no_attention(&home)
+}

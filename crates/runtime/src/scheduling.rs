@@ -120,6 +120,7 @@ pub struct LibraryScheduler {
     awaited_delivery: SharedAwaitedDelivery,
     taken_names: library_backend::taken_names::TakenNames,
     project_changes: library_backend::project_changes::ProjectChanges,
+    adopted_edits: library_backend::adopted_edits::AdoptedEdits,
     superseded_source_observations: Arc<std::sync::atomic::AtomicU32>,
     eval: eval_lane::EvalLane,
 }
@@ -697,6 +698,7 @@ impl LibraryScheduler {
                 awaited_delivery: SharedAwaitedDelivery::default(),
                 taken_names: library_backend::taken_names::TakenNames::default(),
                 project_changes: library_backend::project_changes::ProjectChanges::default(),
+                adopted_edits: library_backend::adopted_edits::AdoptedEdits::default(),
                 superseded_source_observations: Arc::default(),
                 eval: eval_lane::EvalLane::default(),
             },
@@ -862,6 +864,12 @@ impl LibraryScheduler {
     #[must_use]
     pub fn project_changes(&self) -> library_backend::project_changes::ProjectChanges {
         self.project_changes.clone()
+    }
+
+    /// The edits taken in from a harness whose delivery to the others is still to be queued.
+    #[must_use]
+    pub fn adopted_edits(&self) -> library_backend::adopted_edits::AdoptedEdits {
+        self.adopted_edits.clone()
     }
 
     #[must_use]

@@ -283,6 +283,16 @@ fn await_committed_delivery(
     read_model: &mut LibraryStatusReadModel,
 ) {
     scheduler.hold_committed_delivery(reconciliation);
+    leave_out_awaited_copies(scheduler, runtime, read_model);
+}
+
+/// Counts again what needs attention in `read_model`, without the copies a delivery queued since
+/// it was read will update.
+pub(super) fn leave_out_awaited_copies(
+    scheduler: &LibraryScheduler,
+    runtime: &LaneRuntime,
+    read_model: &mut LibraryStatusReadModel,
+) {
     let nothing_counted = read_model.attention_count == 0;
     let no_delivery_to_wait_for = !scheduler.awaits_delivery();
     if nothing_counted || no_delivery_to_wait_for {
