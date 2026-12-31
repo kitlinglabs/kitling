@@ -80,6 +80,18 @@ pub(crate) fn dispatch_to_shell(action: &dyn gpui::Action, cx: &mut App) {
     });
 }
 
+/// Takes away the status notice with `tag`, shown or still waiting for Setup to end.
+pub(crate) fn withdraw_notice(tag: &gpui::SharedString, cx: &mut App) {
+    if let Some((_, shell)) = front_shell(cx) {
+        shell.update(cx, |shell, _| {
+            shell.held_notices.retain(|held| {
+                !matches!(held, super::change_notices::HeldNotice::Status(notice) if notice.tag == *tag)
+            });
+        });
+    }
+    crate::shell::notifications::dismiss(tag, cx);
+}
+
 pub(crate) fn announce_unless_setup(notification: gpui::SystemNotification, cx: &mut App) {
     if let Some((_, shell)) = front_shell(cx)
         && shell.read(cx).route(cx) == Route::Setup

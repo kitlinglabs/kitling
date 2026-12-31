@@ -219,6 +219,7 @@ pub struct MenuBarHost {
     status_subscription: Option<LibrarySubscription>,
     status_task: Option<Task<()>>,
     notification_snapshot: Option<NotificationSnapshot>,
+    shown_notices: ShownNotices,
     thermal_subscription: Option<Subscription>,
     _event_task: Task<()>,
 }
@@ -334,6 +335,7 @@ impl MenuBarHost {
             status_subscription: None,
             status_task: None,
             notification_snapshot: None,
+            shown_notices: ShownNotices::default(),
             thermal_subscription: Some(thermal_subscription),
             fresh_library,
             _event_task: event_task,
@@ -510,16 +512,24 @@ impl MenuBarHost {
             // A status-only subscription's deliveries carry nothing but status.
             while let Some(update) = mailbox.recv().await.and_then(|delivery| delivery.status) {
                 cx.update_global::<Self, _>(|host, cx| {
-                    if let Some(notification) = host.apply_read_model_update(&update) {
+                    let notification = host.apply_read_model_update(&update);
+                    for tag in host.shown_notices.outdated(notification.as_ref(), &update) {
+                        crate::shell::editor_lifecycle::withdraw_notice(&tag, cx);
+                    }
+                    if let Some(notification) = notification {
                         crate::shell::editor_lifecycle::announce_unless_setup(notification, cx);
                     }
                 });
             }
         });
-        cx.update_global::<Self, _>(|host, _| {
+        cx.update_global::<Self, _>(|host, cx| {
             host.status_subscription = None;
             host.library = Some(current);
             host.notification_snapshot = None;
+            let ShownNotices { items, interrupted } = std::mem::take(&mut host.shown_notices);
+            for tag in items.into_iter().chain(interrupted) {
+                crate::shell::editor_lifecycle::withdraw_notice(&tag, cx);
+            }
             host.status_task = Some(status_task);
         });
     }
@@ -636,6 +646,56 @@ pub(crate) fn status_notification(
     let notification = sparse_notification(*snapshot, next);
     *snapshot = Some(next);
     notification.map(|notification| sparse_notification_payload(notification, &named))
+}
+
+/// The tags of the notices shown that still hold.
+#[derive(Debug, Default)]
+pub(crate) struct ShownNotices {
+    /// About items that need a fix.
+    items: Option<SharedString>,
+    /// About interrupted changes alone.
+    interrupted: Option<SharedString>,
+}
+
+impl ShownNotices {
+    /// Those to take away now that `update` arrived and `posted` is about to be shown: another
+    /// takes their place, or they no longer hold.
+    pub(crate) fn outdated(
+        &mut self,
+        posted: Option<&SystemNotification>,
+        update: &LibraryStatusUpdate,
+    ) -> Vec<SharedString> {
+        let (LibraryStatusUpdate::Updated(status) | LibraryStatusUpdate::ActivityUpdated(status)) =
+            update
+        else {
+            return Vec::new();
+        };
+        let interrupted = status.recovery_operations.len();
+        let about_another = self
+            .items
+            .as_ref()
+            .and_then(|tag| tag.strip_prefix(ATTENTION_ITEM_PREFIX))
+            .zip(status.attention_resource.as_ref())
+            .is_some_and(|(item, needing)| item != needing.as_str());
+        let mut outdated = Vec::new();
+        if status.attention_count <= interrupted || about_another {
+            outdated.extend(self.items.take());
+        }
+        if interrupted == 0 {
+            outdated.extend(self.interrupted.take());
+        }
+        if let Some(posted) = posted {
+            let shown = if posted.tag == INTERRUPTED_TAG {
+                &mut self.interrupted
+            } else {
+                &mut self.items
+            };
+            outdated.extend(shown.replace(posted.tag.clone()));
+            // Posting a tag again replaces that notice by itself.
+            outdated.retain(|tag| *tag != posted.tag);
+        }
+        outdated
+    }
 }
 
 const OPEN_ACTION: &str = "kitling.notification.open";

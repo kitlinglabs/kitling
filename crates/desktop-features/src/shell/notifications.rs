@@ -1,7 +1,7 @@
 //! Posting a system notification, and showing one macOS won't deliver (a dev build outside an
 //! app bundle, an unsigned tester build, or permission denied) as a toast in a Kitling window.
 
-use gpui::{App, ElementId, SystemNotification, SystemNotificationResponse};
+use gpui::{App, ElementId, SharedString, SystemNotification, SystemNotificationResponse};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 
 use crate::shell::menu_bar::route_notification_response;
@@ -10,6 +10,19 @@ use crate::shell::menu_bar::route_notification_response;
 /// handler [`install`] registers.
 pub(crate) fn show(notification: SystemNotification, cx: &App) {
     cx.show_system_notification(notification);
+}
+
+/// Takes away the notification with `tag`, also one shown as a toast.
+pub(crate) fn dismiss(tag: &SharedString, cx: &mut App) {
+    cx.dismiss_system_notification(tag).detach();
+    for window in cx.windows() {
+        // Fails only when the window closed or is mid-update, or draws no toasts.
+        window
+            .update(cx, |_, window, cx| {
+                window.remove_notification1::<NotificationToast>(tag.clone(), cx);
+            })
+            .ok();
+    }
 }
 
 /// Shows every notification macOS won't deliver as a toast in a Kitling window instead.

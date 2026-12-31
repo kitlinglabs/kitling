@@ -169,6 +169,15 @@ fn an_undeliverable_status_notification_shows_a_toast_whose_open_shows_resources
     assert_eq!(notice_count(cx), 0, "Open closes the toast");
 }
 
+fn interrupted_change(index: usize) -> engine::recovery::RecoveryOperationSummary {
+    engine::recovery::RecoveryOperationSummary {
+        operation_id: format!("operation-{index}"),
+        kind: "remove-project".into(),
+        error: None,
+        updated_at: "2026-12-27T08:00:00Z".into(),
+    }
+}
+
 #[gpui::test]
 fn an_interrupted_change_notification_opens_where_it_is_reviewed(cx: &mut TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -178,14 +187,7 @@ fn an_interrupted_change_notification_opens_where_it_is_reviewed(cx: &mut TestAp
     let status = |interrupted: usize| {
         let mut status = LibraryStatusReadModel::empty(engine::ids::LibraryId::from_u128(1));
         status.attention_count = interrupted;
-        status.recovery_operations = (0..interrupted)
-            .map(|index| engine::recovery::RecoveryOperationSummary {
-                operation_id: format!("operation-{index}"),
-                kind: "remove-project".into(),
-                error: None,
-                updated_at: "2026-12-27T08:00:00Z".into(),
-            })
-            .collect();
+        status.recovery_operations = (0..interrupted).map(interrupted_change).collect();
         LibraryStatusUpdate::Updated(std::sync::Arc::new(status))
     };
     let mut snapshot = None;
