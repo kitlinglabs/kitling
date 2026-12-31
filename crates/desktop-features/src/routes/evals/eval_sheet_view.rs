@@ -1,4 +1,4 @@
-//! The Add eval sheet: drafts or opens a skill's cases, and saves them as a new version.
+//! The Add eval sheet: offers to draft or opens a skill's cases, and saves them as a new version.
 //!
 //! Its state and words are [`super::eval_sheet`]. Drafting is the app's
 //! (`desktop_app::eval_drafts`), so tests and the verify sandbox never start Claude Code.
@@ -16,7 +16,7 @@ use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, disclosure_button, icon_button,
 };
 use desktop_ui::primitives::sheet_footer::sheet_footer;
-use desktop_ui::primitives::status::{Tone, muted_line, status_line, ticking_busy_line};
+use desktop_ui::primitives::status::{Tone, muted_line, status_line, text_line, ticking_busy_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use domain::eval_drafting::DraftSource;
 use domain::eval_suite::EvalSuite;
@@ -235,7 +235,7 @@ impl EvalSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let draft = match &source {
+        let start = match &source {
             Ok(source) => self.model.read(
                 source
                     .suite
@@ -247,14 +247,11 @@ impl EvalSheet {
         };
         self.source = source.ok();
         self.rebuild_fields(window, cx);
-        if !draft {
+        if !start {
             self.active_section = self.first_non_empty_section();
-        }
-        if draft && self.model.draft_state == super::eval_sheet::DraftState::NoDrafter {
+        } else if self.model.draft_state == super::eval_sheet::DraftState::NoDrafter {
             // Drafting would only fail: the person writes the cases, starting now.
             self.write_own(window, cx);
-        } else if draft {
-            self.draft(window, cx);
         }
         cx.notify();
     }
@@ -841,6 +838,36 @@ impl EvalSheet {
             .into_any_element()
     }
 
+    /// A draft runs a model on the person's plan, so it waits here for them to ask for it.
+    fn render_start(&self, cx: &Context<Self>) -> AnyElement {
+        let target = self.drafting_target(cx);
+        let line = copy::start_line(target.as_ref().map(|target| {
+            (
+                target.harness,
+                self.catalogs.name(target.harness, target.model.as_str()),
+            )
+        }));
+        v_flex()
+            .w_full()
+            .py_12()
+            .gap_3()
+            .items_center()
+            .child(text_line("eval-sheet-start", line).text_sm().text_center())
+            .child(
+                h_flex()
+                    .pt_2()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        app_button("eval-sheet-draft", ButtonRole::Primary)
+                            .label(copy::DRAFT_CASES)
+                            .on_click(cx.listener(|sheet, _, window, cx| sheet.draft(window, cx))),
+                    )
+                    .child(Self::write_own_button(ButtonRole::Neutral, cx)),
+            )
+            .into_any_element()
+    }
+
     fn write_own_button(role: ButtonRole, cx: &Context<Self>) -> impl IntoElement {
         app_button("eval-sheet-write-own", role)
             .label(copy::WRITE_YOUR_OWN)
@@ -1273,6 +1300,9 @@ impl Render for EvalSheet {
                     .subtitle()
                     .map(|subtitle| muted_line("eval-sheet-subtitle", subtitle, cx)),
             )
+            .when(model.phase == SheetPhase::Start, |this| {
+                this.child(self.render_start(cx))
+            })
             .children(centered_loading)
             .children(inline_busy)
             .children(

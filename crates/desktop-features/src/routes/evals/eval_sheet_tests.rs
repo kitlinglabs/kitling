@@ -11,7 +11,7 @@ use super::eval_sheet::{
     CaseSection, DRAFTED, DRAFTING, OWN_GRADERS, PASSES_WHEN_EMPTY, PassesWhen, READING,
     SheetCases, SheetModel, SheetPhase, SheetProblem, TAKING_LONGER, WRITE_YOUR_OWN, draft_failed,
     drafting_line, drafting_note, files_line, passes_when_label, prompt_label, read_failed,
-    remove_label, save_failed, saving_makes, title,
+    remove_label, save_failed, saving_makes, start_line, title,
 };
 use super::eval_sheet_view::SheetSource;
 use super::evals_presenters::tests::{case_id, resource, revision};
@@ -64,7 +64,7 @@ fn drafted() -> Vec<DraftCase> {
 
 fn drafted_sheet() -> SheetModel {
     let mut sheet = SheetModel::new("code-review", 2);
-    assert!(sheet.read(Ok(None)), "no suite: the sheet drafts");
+    assert!(sheet.read(Ok(None)), "no suite: the sheet offers a draft");
     sheet.draft_again();
     sheet.drafted(Ok(drafted()));
     sheet
@@ -186,6 +186,18 @@ fn the_sheet_s_words() {
         Some("changes.patch, notes.md")
     );
     assert_eq!(files_line(&[]), None);
+}
+
+#[test]
+fn the_start_says_what_would_draft_and_on_whose_login() {
+    assert_eq!(
+        start_line(Some((domain::harness::HarnessId::ClaudeCode, "Haiku 5.5"))),
+        "Claude Code (Haiku 5.5) will draft the cases from SKILL.md, on your own login and plan."
+    );
+    assert_eq!(
+        start_line(None),
+        "Your harness will draft the cases from SKILL.md, on your own login and plan."
+    );
 }
 
 #[test]
@@ -646,6 +658,18 @@ fn open_sheet(
     (view, sheet)
 }
 
+/// [`open_sheet`], with the person asking for a draft.
+fn open_drafting_sheet(
+    shell: &Entity<KitlingDesktop>,
+    source: SheetSource,
+    cx: &mut VisualTestContext,
+) -> (Entity<EvalsView>, Entity<super::eval_sheet_view::EvalSheet>) {
+    let opened = open_sheet(shell, source, cx);
+    crate::test_harness::click("eval-sheet-draft", cx);
+    settle(cx);
+    opened
+}
+
 fn sheet_node(
     cx: &mut VisualTestContext,
     id: impl Into<gpui::ElementId>,
@@ -676,10 +700,44 @@ fn source() -> SheetSource {
 }
 
 #[gpui::test]
-fn the_sheet_drafts_from_skill_md_into_tabbed_sections(cx: &mut gpui::TestAppContext) {
+fn opening_a_skill_runs_nothing_until_the_person_asks_for_a_draft(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
     let asked = install_drafter(Some(Ok(drafted())), cx);
     let (_, sheet) = open_sheet(&shell, source(), cx);
+    assert!(asked.borrow().is_empty(), "no model runs yet");
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-start").label(),
+        Some(start_line(None).as_str())
+    );
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-write-own").label(),
+        Some(WRITE_YOUR_OWN)
+    );
+    crate::test_harness::click("eval-sheet-draft", cx);
+    settle(cx);
+    assert_eq!(*asked.borrow(), [draft_source()]);
+    assert!(sheet.read_with(cx, |sheet, _| sheet.model.shows_cases()));
+}
+
+#[gpui::test]
+fn writing_your_own_cases_never_runs_a_model(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = root_shell_window(cx);
+    let asked = install_drafter(Some(Ok(drafted())), cx);
+    let (_, sheet) = open_sheet(&shell, source(), cx);
+    crate::test_harness::click("eval-sheet-write-own", cx);
+    settle(cx);
+    assert!(asked.borrow().is_empty());
+    sheet.read_with(cx, |sheet, _| {
+        assert_eq!(sheet.model.cases.cases(CaseSection::Should).len(), 1);
+        assert_eq!(sheet.model.busy(Duration::ZERO), None);
+    });
+}
+
+#[gpui::test]
+fn the_sheet_drafts_from_skill_md_into_tabbed_sections(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = root_shell_window(cx);
+    let asked = install_drafter(Some(Ok(drafted())), cx);
+    let (_, sheet) = open_drafting_sheet(&shell, source(), cx);
     assert_eq!(*asked.borrow(), [draft_source()]);
     assert_eq!(sheet.read_with(cx, |sheet, _| sheet.model.save_count()), 4);
     assert_eq!(
@@ -779,7 +837,7 @@ fn trying_again_still_knows_that_no_harness_can_draft(cx: &mut gpui::TestAppCont
 fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
     install_drafter(None, cx);
-    let (_, sheet) = open_sheet(&shell, source(), cx);
+    let (_, sheet) = open_drafting_sheet(&shell, source(), cx);
     // What the line is announced as, and what it shows.
     let busy = |cx: &mut VisualTestContext| {
         let label = sheet_node(cx, "eval-sheet-busy").label().map(str::to_owned);
@@ -832,7 +890,7 @@ fn a_failed_draft_offers_try_again_and_writing_your_own_cases(cx: &mut gpui::Tes
         Some(Err("Claude Code didn't answer within 3 minutes".to_owned())),
         cx,
     );
-    let (_, sheet) = open_sheet(&shell, source(), cx);
+    let (_, sheet) = open_drafting_sheet(&shell, source(), cx);
     assert_eq!(
         sheet_node(cx, "eval-sheet-problem").label(),
         Some("Couldn't draft cases: Claude Code didn't answer within 3 minutes.")
@@ -858,7 +916,7 @@ fn save_says_a_task_needs_its_passes_when(cx: &mut gpui::TestAppContext) {
         )])),
         cx,
     );
-    let (view, sheet) = open_sheet(&shell, source(), cx);
+    let (view, sheet) = open_drafting_sheet(&shell, source(), cx);
     sheet.update(cx, super::eval_sheet_view::EvalSheet::save);
     settle(cx);
     assert_eq!(
@@ -877,7 +935,7 @@ fn save_says_a_task_needs_its_passes_when(cx: &mut gpui::TestAppContext) {
 fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
     install_drafter(Some(Ok(drafted())), cx);
-    let (view, sheet) = open_sheet(&shell, source(), cx);
+    let (view, sheet) = open_drafting_sheet(&shell, source(), cx);
     sheet.update(cx, super::eval_sheet_view::EvalSheet::save);
     settle(cx);
     let (problem, count) = sheet.read_with(cx, |sheet, _| {

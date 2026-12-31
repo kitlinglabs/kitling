@@ -43,6 +43,17 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Group))
                     .named("reviews a diff, 3/3 trials, 44–100%, passed every time"),
             )),
+        // A skill without an eval opens on what would draft its cases; nothing runs yet.
+        Scenario::new(ScenarioRoute::Evals, "add-eval", Seed::ClaudeCodeChosen)?
+            .act(Act::Click(Query::button("Add eval")))
+            .act(Act::Type {
+                target: Query::role(RoleName::Textbox).named("Search skills"),
+                text: "Test Plan".to_owned(),
+            })
+            .act(Act::keys("enter"))
+            .expect(Expectation::Present(Query::id("eval-sheet-start")))
+            .expect(Expectation::Present(Query::button("Draft cases")))
+            .expect(Expectation::Present(Query::button("Write your own cases"))),
         // First-time Evals setup offers the harnesses turned on (Claude Code, not Codex, which
         // is installed but off), ticked as the only one, with its model and drafting.
         Scenario::new(ScenarioRoute::Evals, "setup", Seed::EvalsNotSetUp)?

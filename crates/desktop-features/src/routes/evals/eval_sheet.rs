@@ -20,6 +20,7 @@ pub(super) const NO_DRAFTER: &str =
 pub(super) const READING: &str = "Reading the skill";
 pub(super) const TAKING_LONGER: &str = "Taking longer than usual.";
 pub(super) const DRAFT_KEEPS_RUNNING: &str = "Drafted cases will still be added when ready.";
+pub(super) const DRAFT_CASES: &str = "Draft cases";
 pub(super) const WRITE_YOUR_OWN: &str = "Write your own cases";
 pub(super) use crate::presenters::{CANCEL, TRY_AGAIN};
 pub(super) const SAVE: &str = "Save eval";
@@ -49,6 +50,15 @@ pub(super) const USUALLY_UNDER: Duration = Duration::from_secs(60);
 
 pub(super) fn title(name: &str) -> String {
     format!("Eval for {name}")
+}
+
+/// What drafting would run, said before it runs. Without Evals setup no `drafter` is known.
+pub(super) fn start_line(drafter: Option<(HarnessId, &str)>) -> String {
+    let drafter = drafter.map_or_else(
+        || "Your harness".to_owned(),
+        |(harness, model)| format!("{} ({model})", display_name(harness)),
+    );
+    format!("{drafter} will draft the cases from SKILL.md, on your own login and plan.")
 }
 
 pub(super) const DRAFTING: &str = "Drafting cases from SKILL.md";
@@ -441,6 +451,8 @@ fn judged_sentence(graders: &[Grader]) -> Option<String> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SheetPhase {
     Reading,
+    /// Waits for the person to have the cases drafted or to write them.
+    Start,
     Drafting,
     Editing,
     Saving,
@@ -548,8 +560,8 @@ impl SheetModel {
         matches!(self.draft_state, DraftState::Drafting)
     }
 
-    /// The head was read: a suite with cases opens them; otherwise the sheet drafts.
-    /// Returns whether to start drafting.
+    /// The head was read: a suite with cases opens them; otherwise the sheet offers to
+    /// draft some. Returns whether it does.
     pub(super) fn read(&mut self, read: Result<Option<&EvalSuite>, String>) -> bool {
         match read {
             Ok(Some(suite)) if !suite.cases().is_empty() => {
@@ -562,7 +574,7 @@ impl SheetModel {
             }
             Ok(_) => {
                 self.problem = None;
-                self.phase = SheetPhase::Drafting;
+                self.phase = SheetPhase::Start;
                 true
             }
             Err(reason) => {
