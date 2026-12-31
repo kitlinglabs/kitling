@@ -91,7 +91,7 @@ fn framed_skill_document(resource: &Resource, heading: bool) -> String {
         yaml_scalar(&resource.description),
     );
     let body = resource.entrypoint_content.trim();
-    if !heading || opens_with_title(body, &resource.name) {
+    if !heading || opens_with_heading(&resource.entrypoint_content) {
         format!("{header}{body}\n")
     } else if body.is_empty() {
         format!("{header}# {}\n", resource.name)
@@ -100,12 +100,60 @@ fn framed_skill_document(resource: &Resource, heading: bool) -> String {
     }
 }
 
-fn opens_with_title(body: &str, name: &str) -> bool {
-    body.lines()
-        .next()
-        .and_then(|line| line.strip_prefix("# "))
-        .is_some_and(|title| title.trim() == name.trim())
+/// Whether the first line of `body` with anything on it is a top-level ATX heading, whatever it
+/// says: a Skill that brings its own gets no other from Kitling.
+fn opens_with_heading(body: &str) -> bool {
+    let Some(line) = body.lines().find(|line| !line.trim().is_empty()) else {
+        return false;
+    };
+    let heading = line.trim_start_matches(' ');
+    line.len() - heading.len() <= 3
+        && heading
+            .strip_prefix('#')
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
 }
+
+/// What `rendered` was before Kitling left a Skill's own heading alone: with the Skill's name as
+/// another heading above it. `None` when that Skill never got one, so the copy is the same.
+///
+/// A copy that holds this is Kitling's, unedited.
+#[must_use]
+pub fn with_former_heading(
+    resource: &Resource,
+    rendered: &TargetArtifact,
+) -> Option<TargetArtifact> {
+    let content = &resource.entrypoint_content;
+    if resource.kind != ResourceKind::Skill
+        || split_skill_frontmatter(content).is_some()
+        || !opens_with_heading(content)
+        || content
+            .trim()
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("# "))
+            .is_some_and(|title| title.trim() == resource.name.trim())
+    {
+        return None;
+    }
+    let mut former = rendered.clone();
+    let entrypoint = former
+        .files
+        .iter_mut()
+        .find(|file| file.target_relative_path == rendered.primary_relative_path)?;
+    let (header, body) = split_skill_frontmatter(std::str::from_utf8(&entrypoint.content).ok()?)?;
+    entrypoint.content = format!(
+        "---\n{}\n---\n\n# {}\n\n{}\n",
+        header.join("\n"),
+        resource.name,
+        body.trim()
+    )
+    .into_bytes();
+    Some(former)
+}
+
+/// Counts up whenever delivery writes other bytes for the same Resource than it did, so what was
+/// found in sync before is looked at again.
+pub const RENDERING: u32 = 2;
 
 fn policy_document(resource: &Resource, harness: HarnessId, document: String) -> String {
     let fields = spec(harness).invocation_policy_fields(resource.invocation_policy);

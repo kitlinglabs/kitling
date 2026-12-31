@@ -4,7 +4,7 @@
 //! The digest covers the Resource's whole detail as the step read it (its row and head, receipts,
 //! Targets, approvals and declined permissions, Off, delivery exclusions, Project withholding,
 //! plugin decisions, and the copies the detail read inspected), the Target, the active harnesses
-//! and the Harness configuration and environment, this build's version, and the `lstat` (device,
+//! and the Harness configuration and environment, this build's version and rendering, and the `lstat` (device,
 //! inode, size, modification and change times) of the delivered copy's folder, of every folder
 //! from it down to each file, and of each file the receipt names. Any write to the copy changes
 //! a change time, and adding or removing a file changes its folder's; an edit that restores every
@@ -37,8 +37,9 @@ impl<'a> PlanInputs<'a> {
         Self {
             detail,
             shared: domain::digest::sha256_hex(format!(
-                "{}\n{detail:?}\n{environment:?}",
+                "{}\n{}\n{detail:?}\n{environment:?}",
                 env!("CARGO_PKG_VERSION"),
+                harnesses::catalog::RENDERING,
             )),
             racy_window,
         }

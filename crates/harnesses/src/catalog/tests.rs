@@ -127,6 +127,68 @@ fn normalizes_missing_skill_description_as_plain_frontmatter() {
 }
 
 #[test]
+fn a_skill_with_its_own_heading_gets_no_other() {
+    let body_of = |content: &str| {
+        let document = skill_document(&resource(content));
+        let (_, body) = document
+            .split_once("\n---\n\n")
+            .unwrap_or_else(|| panic!("no header: {document}"));
+        body.to_owned()
+    };
+    for own in [
+        "# How to run it\n\nGo.\n",
+        "# Internal Maintenance\n\nGo.\n",
+        "#\tTabbed\n\nGo.\n",
+    ] {
+        assert_eq!(body_of(own), own);
+    }
+    assert_eq!(body_of("\n \n  # Indented\n\nGo.\n"), "# Indented\n\nGo.\n");
+    for (without, text) in [
+        ("Do the work.", "Do the work.\n"),
+        ("## Steps\n\nGo.\n", "## Steps\n\nGo.\n"),
+        ("#hashtag\n", "#hashtag\n"),
+        ("Go.\n\n# Later\n", "Go.\n\n# Later\n"),
+    ] {
+        assert_eq!(
+            body_of(without),
+            format!("# Internal Maintenance\n\n{text}")
+        );
+    }
+}
+
+#[test]
+fn only_a_skill_that_got_a_second_heading_has_a_former_rendering() -> Result<()> {
+    let former = |content: &str| -> Result<Option<String>> {
+        let resource = resource(content);
+        let bundle = engine::canonical_bundle::CanonicalBundle::from_verified_files(vec![
+            engine::canonical_bundle::CanonicalBundleFile {
+                relative_path: "SKILL.md".to_owned(),
+                content: content.as_bytes().to_vec(),
+                executable: false,
+                media_type: "text/markdown".to_owned(),
+            },
+        ])
+        .unwrap_or_else(|error| panic!("the bundle is valid: {error}"));
+        let rendered = render(&resource, &bundle, &target(HarnessId::ClaudeCode))?;
+        Ok(with_former_heading(&resource, &rendered)
+            .map(|former| String::from_utf8_lossy(&former.files[0].content).into_owned()))
+    };
+    let two = former("# How to run it\n\nGo.\n")?.unwrap_or_default();
+    assert!(
+        two.ends_with("---\n\n# Internal Maintenance\n\n# How to run it\n\nGo.\n"),
+        "{two}"
+    );
+    for same in [
+        "# Internal Maintenance\n\nGo.\n",
+        "Go.\n",
+        "---\nname: x\ndescription: y\n---\n\n# How to run it\n",
+    ] {
+        assert_eq!(former(same)?, None, "{same:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn codex_render_adds_explicit_only_policy_for_repaired_skill() -> Result<()> {
     let resource = resource("---\nname: internal-maintenance\n---\n\n# Internal Maintenance\n");
     let files = match engine::canonical_bundle::CanonicalBundle::from_verified_files(vec![
@@ -583,7 +645,7 @@ fn rendering_keeps_the_previous_frontmatter_boundary() {
     cases.push((
         "# Title\n\nText\n\n---\n\nMore\n".to_owned(),
         format!(
-            "---\nname: internal-maintenance\n{description}\n---\n\n# Internal Maintenance\n\n# Title\n\nText\n\n---\n\nMore\n"
+            "---\nname: internal-maintenance\n{description}\n---\n\n# Title\n\nText\n\n---\n\nMore\n"
         ),
         "---\ndescription: d\n---\n\n# Title\n\nText\n\n---\n\nMore\n".to_owned(),
     ));

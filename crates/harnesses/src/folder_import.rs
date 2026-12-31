@@ -157,6 +157,30 @@ pub fn read_copy(path: &Path) -> Result<Vec<DiscoveryFile>, FolderImportError> {
     Ok(files)
 }
 
+/// When a file of the copy at `path` was last changed; `None` when that can't be read.
+#[must_use]
+pub fn edited_at_ms(path: &Path) -> Option<i64> {
+    let modified = |file: &Path| {
+        let since = std::fs::metadata(file)
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        i64::try_from(since.as_millis()).ok()
+    };
+    if path.is_file() {
+        return modified(path);
+    }
+    read_copy(path)
+        .ok()?
+        .iter()
+        .map(|file| Path::new(&file.manifest.relative_path))
+        .filter(|relative| !crate::leftovers::is_leftover(relative))
+        .filter_map(|relative| modified(&path.join(relative)))
+        .max()
+}
+
 fn read_checked_folder(
     path: &Path,
 ) -> Result<(Vec<DiscoveryFile>, Vec<SkippedEntry>), FolderImportError> {
