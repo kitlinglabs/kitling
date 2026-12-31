@@ -14,14 +14,13 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use gpui::{App, FocusHandle, ObjectFit, Role, SharedString, Window, div, img, prelude::*, px};
 use gpui_base::TestSupportExt as _;
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 
 use super::help_presenters::{DONE, READ_ALL_CHANGES, release_notes_url, whats_new_title};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ReleaseNotes {
     pub(crate) version: &'static str,
-    pub(crate) released: &'static str,
     pub(crate) lines: &'static [&'static str],
 }
 
@@ -29,7 +28,6 @@ pub(crate) const MOST_LINES: usize = 5;
 
 pub(crate) const NOTES: &[ReleaseNotes] = &[ReleaseNotes {
     version: "0.1.0",
-    released: "Nov 30",
     lines: &[
         "Turn a resource off without deleting it.",
         "Tag several resources at once, and see what a tag costs each session.",
@@ -84,7 +82,7 @@ fn open(notes: &'static ReleaseNotes, window: &Window, cx: &mut App) {
     let spec = crate::shell::native_sheet::NativeSheetSpec::new(
         title,
         gpui::size(px(SHEET_WIDTH), px(340.)),
-        move |_, cx| body(notes, &body_title, cx).into_any_element(),
+        move |_, _| body(notes, &body_title).into_any_element(),
     )
     .id("whats-new-sheet")
     .no_header()
@@ -95,7 +93,7 @@ fn open(notes: &'static ReleaseNotes, window: &Window, cx: &mut App) {
     let _ = crate::shell::native_sheet::open_native_sheet(window, cx, spec);
 }
 
-fn body(notes: &ReleaseNotes, title: &SharedString, cx: &App) -> impl IntoElement {
+fn body(notes: &ReleaseNotes, title: &SharedString) -> impl IntoElement {
     v_flex()
         .id("whats-new")
         .gap_4()
@@ -111,20 +109,10 @@ fn body(notes: &ReleaseNotes, title: &SharedString, cx: &App) -> impl IntoElemen
                     ),
                 )
                 .child(
-                    v_flex()
-                        .gap_0p5()
-                        // A sheet's headings start at level 2, under the page's own title.
-                        .child(
-                            heading("whats-new-title", title.clone(), 2)
-                                .text_base()
-                                .font_weight(gpui::FontWeight::SEMIBOLD),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(notes.released),
-                        ),
+                    // A sheet's headings start at level 2, under the page's own title.
+                    heading("whats-new-title", title.clone(), 2)
+                        .text_base()
+                        .font_weight(gpui::FontWeight::SEMIBOLD),
                 ),
         )
         .child(

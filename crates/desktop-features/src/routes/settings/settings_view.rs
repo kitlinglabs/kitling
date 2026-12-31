@@ -1411,11 +1411,7 @@ impl SettingsView {
                     ),
             );
         let whats_new = super::whats_new::notes_for(super::whats_new::VERSION).map(|notes| {
-            let released = help::released_on(notes.released);
             SettingRow::new("about-whats-new", help::whats_new_row_title(notes.version))
-                .wide_description(true)
-                .description(released.clone())
-                .accessibility_description(released)
                 .field(
                     app_button("about-whats-new-show", ButtonRole::Neutral)
                         .label(help::SHOW)

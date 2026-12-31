@@ -10,11 +10,6 @@ pub(crate) fn whats_new_row_title(version: &str) -> String {
     format!("What’s new in {version}")
 }
 
-#[must_use]
-pub(crate) fn released_on(released: &str) -> String {
-    format!("Released {released}.")
-}
-
 pub(crate) const SHOW: &str = "Show";
 pub(crate) const HIDE: &str = "Hide";
 pub(crate) const HELP: &str = "Help";

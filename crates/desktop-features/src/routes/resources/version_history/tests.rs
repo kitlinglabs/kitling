@@ -190,8 +190,17 @@ fn adopted_versions_are_added_first_then_changed_naming_a_lone_harness() {
             &claude,
             no_date
         ),
-        "Edited in Kitling",
+        "Created in Kitling",
         "only adopted versions read their folder"
+    );
+    assert_eq!(
+        revision_origin_label(
+            Some(&RevisionOrigin::EditedInKitling),
+            false,
+            &claude,
+            no_date
+        ),
+        "Edited in Kitling"
     );
 }
 
@@ -284,17 +293,21 @@ fn versions_are_labelled_dated_and_mark_the_head() -> Result<(), Box<dyn std::er
     assert!(items[0].is_current);
     assert!(!items[1].is_current);
     assert_eq!(items[1].revision_id, first);
-    for item in &items {
-        assert_eq!(item.label, "Edited in Kitling");
-        assert_eq!(item.when, "just now");
-    }
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Edited in Kitling", "Created in Kitling"]
+    );
+    assert!(items.iter().all(|item| item.when == "just now"));
     assert_eq!(
         version_accessible_name(&items[0]),
         "Edited in Kitling, just now, current version"
     );
     assert_eq!(
         version_accessible_name(&items[1]),
-        "Edited in Kitling, just now"
+        "Created in Kitling, just now"
     );
     Ok(())
 }
@@ -1453,7 +1466,7 @@ fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
                 false,
                 true,
             ),
-            (&first, "Edited in Kitling", false, false),
+            (&first, "Created in Kitling", false, false),
             (
                 saved_on_first.revision_id(),
                 "Saved from Cursor before syncing",

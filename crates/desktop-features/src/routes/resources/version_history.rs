@@ -54,7 +54,8 @@ const RESTORE_CONTENT_UNAVAILABLE: &str = "This version’s content isn’t avai
 pub(crate) const RESTORE_FAILED: &str = "Couldn’t use this version. Try again.";
 
 /// The plain-words label for where a revision came from. `first_version` is whether the
-/// revision has no parent; an adopted first version was added, not changed. `sources` are the
+/// revision has no parent; an adopted first version was added, not changed, and one
+/// written in Kitling was created. `sources` are the
 /// Resource's native sources, so an adopted version names its Harness when exactly one Harness
 /// reads its folder. `restored_from` finds the day of a restored revision's source and whether
 /// that source was added from outside Kitling. Labels
@@ -70,6 +71,7 @@ pub(crate) fn revision_origin_label(
 ) -> String {
     match origin {
         None => "Earlier change".to_owned(),
+        Some(RevisionOrigin::EditedInKitling) if first_version => "Created in Kitling".to_owned(),
         Some(RevisionOrigin::EditedInKitling) => "Edited in Kitling".to_owned(),
         Some(RevisionOrigin::AdoptedFromSource { path }) => {
             let harness =
