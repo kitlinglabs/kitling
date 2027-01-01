@@ -17,10 +17,11 @@ Notes:
 - Local bundles are stamped `ai.kitling.desktop.dev` and ad-hoc signed when `codesign` is available. Set `KITLING_SKIP_CODESIGN=1` to skip signing.
 - Use `target/Kitling-<version>-macos-dSYM.zip` with `atos` to symbolicate crash reports.
 
-Launch a local bundle against a scratch Library:
+Launch a local bundle against a scratch Library and scratch harness folders. Without `KITLING_HARNESS_HOME` it refuses to start, since the scratch Library would be delivered into your own `~/.claude`, `~/.codex` and other harness folders:
 
 ```console
-open -n target/Kitling.app --args --data-dir /tmp/kitling-library
+open -n --env KITLING_HARNESS_HOME=/tmp/kitling-harness-home \
+  target/Kitling.app --args --data-dir /tmp/kitling-library
 ```
 
 ## Cutting a GitHub Release

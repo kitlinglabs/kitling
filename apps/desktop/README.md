@@ -14,7 +14,8 @@ For architecture and storage invariants, see
 The `dev-fps` feature adds an FPS monitor. Pass the feature before Cargo's `--`:
 
 ```sh
-cargo run --locked -p kitling --features dev-fps -- --data-dir /tmp/kitling-library
+KITLING_HARNESS_HOME=/tmp/kitling-harness-home \
+  cargo run --locked -p kitling --features dev-fps -- --data-dir /tmp/kitling-library
 ```
 
 Toggle it with Command-Option-F or **View > FPS Monitor**.

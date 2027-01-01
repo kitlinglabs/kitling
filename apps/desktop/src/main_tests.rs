@@ -71,7 +71,11 @@ fn startup_flags_accept_split_and_equals_paths_and_reject_missing_ones() {
 fn an_unknown_argument_prints_the_usage_instead_of_opening_the_library() {
     let answer = |values: &[&str]| {
         let args = std::iter::once("kitling").chain(values.iter().copied());
-        refusal(&StartupArgs::parse(args.map(OsString::from)))
+        refusal(
+            &StartupArgs::parse(args.map(OsString::from)),
+            None,
+            Some(OsStr::new("/tmp/harness-home")),
+        )
     };
     assert_eq!(answer(&["--help"]), Some((0, USAGE.to_owned())));
     assert_eq!(answer(&["-h"]), Some((0, USAGE.to_owned())));
@@ -97,6 +101,32 @@ fn an_unknown_argument_prints_the_usage_instead_of_opening_the_library() {
     ] {
         assert_eq!(answer(accepted), None, "{accepted:?}");
     }
+}
+
+#[test]
+fn another_library_is_refused_while_it_would_reach_the_persons_own_harnesses() {
+    let own = Path::new("/Users/someone/Library/Application Support/Kitling/Library");
+    let answer = |data_dir: &str, harness_home: Option<&str>| {
+        let args = ["kitling", "--data-dir", data_dir].map(OsString::from);
+        refusal(
+            &StartupArgs::parse(args),
+            Some(own),
+            harness_home.map(OsStr::new),
+        )
+    };
+    for harness_home in [None, Some("")] {
+        let (code, message) =
+            answer("/tmp/library", harness_home).unwrap_or_else(|| panic!("it is refused"));
+        assert_eq!(code, 2);
+        assert!(
+            message.contains("KITLING_HARNESS_HOME=/tmp/kitling-harness-home"),
+            "{message}"
+        );
+    }
+    assert_eq!(answer("/tmp/library", Some("/tmp/home")), None);
+    assert_eq!(answer(&own.to_string_lossy(), None), None);
+    let no_arguments = StartupArgs::parse([OsString::from("kitling")]);
+    assert_eq!(refusal(&no_arguments, Some(own), None), None);
 }
 
 #[test]

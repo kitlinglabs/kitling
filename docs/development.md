@@ -20,7 +20,7 @@ How to build, run, validate, and debug Kitling locally.
 
 ## Run locally
 
-Pass `--data-dir` to isolate the Library **and** `KITLING_HARNESS_HOME` to isolate harness directories. Without `KITLING_HARNESS_HOME`, Kitling reads and delivers into your real `~/.claude`, `~/.codex`, and other harness folders.
+Pass `--data-dir` to isolate the Library **and** `KITLING_HARNESS_HOME` to isolate harness directories. With `--data-dir` alone the app refuses to start: it would deliver that Library into your real `~/.claude`, `~/.codex`, and other harness folders.
 
 ```console
 mkdir -p /tmp/kitling-library /tmp/kitling-harness-home

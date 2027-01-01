@@ -23,7 +23,10 @@ use gpui_component::Theme;
 use gpui_kit_assets::Assets as ComponentAssets;
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+};
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
@@ -98,14 +101,38 @@ struct StartupArgs {
 const USAGE: &str = "\
 Usage: kitling-desktop [--data-dir <path>] [--performance-output <file>]
 
-  --data-dir <path>             Open the Library in this folder
+  --data-dir <path>             Open the Library in this folder; needs KITLING_HARNESS_HOME
   --performance-output <file>   Write performance records to this file
   -h, --help                    Show this help";
 
 /// What to print, to stdout or stderr, and exit with instead of opening the app: opening it on a
-/// mistyped option would open the person's own Library.
-fn refusal(args: &StartupArgs) -> Option<(i32, String)> {
-    let unknown = args.unknown.as_ref()?;
+/// mistyped option would open the person's own Library, and another Library would be delivered
+/// into the person's own harness folders, where its items stay.
+fn refusal(
+    args: &StartupArgs,
+    library_on_this_mac: Option<&Path>,
+    harness_home: Option<&OsStr>,
+) -> Option<(i32, String)> {
+    let Some(unknown) = &args.unknown else {
+        let Ok(Some(data_dir)) = &args.data_dir else {
+            return None;
+        };
+        let is_safe = harness_home.is_some_and(|home| !home.is_empty())
+            || library_on_this_mac == Some(data_dir.as_path());
+        return (!is_safe).then(|| {
+            (
+                2,
+                format!(
+                    "kitling-desktop: {} would be delivered into your own ~/.claude, ~/.codex and \
+                     other harness folders.\n\nSet KITLING_HARNESS_HOME to a scratch folder, or to \
+                     your home folder if you mean that:\n\n  KITLING_HARNESS_HOME=/tmp/kitling-harness-home \
+                     kitling-desktop --data-dir {}",
+                    data_dir.display(),
+                    data_dir.display()
+                ),
+            )
+        });
+    };
     if unknown == "--help" || unknown == "-h" {
         return Some((0, USAGE.to_owned()));
     }
@@ -225,7 +252,11 @@ fn main() {
     run_verify_and_exit_if_requested();
     let startup_args = StartupArgs::parse(std::env::args_os());
     // Before any startup side effect.
-    if let Some((code, message)) = refusal(&startup_args) {
+    if let Some((code, message)) = refusal(
+        &startup_args,
+        runtime::preferences::library_on_this_mac().as_deref(),
+        std::env::var_os("KITLING_HARNESS_HOME").as_deref(),
+    ) {
         if code == 0 {
             println!("{message}");
         } else {
