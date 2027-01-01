@@ -331,10 +331,7 @@ fn clash_reason(clash: &engine::read_models::NameClash) -> String {
         TakenCopyReason::NameInUse(other) => {
             let name = domain::trust::visible_text(&other.name);
             if other.is_duplicate {
-                format!(
-                    "{harnesses} {has} the same {} as “{name}”",
-                    kind_label(other.kind).to_lowercase()
-                )
+                format!("{harnesses} {has} it as “{name}”")
             } else {
                 format!(
                     "{harnesses} {has} the {} “{name}” in its place",

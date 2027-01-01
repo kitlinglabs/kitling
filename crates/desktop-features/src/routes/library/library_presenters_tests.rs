@@ -747,7 +747,7 @@ fn a_row_says_what_is_in_its_place_and_offers_the_way_on() {
         ),
         (
             vec![other(true)],
-            "Codex and Cursor have the same skill as “tools-explorer”",
+            "Codex and Cursor have it as “tools-explorer”",
             vec!["Delete duplicate"],
         ),
         (
