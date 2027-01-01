@@ -117,6 +117,7 @@ fn block_disagreeing_artifact(artifact: &mut engine::insights::deletion::Deletio
 }
 
 mod sources;
+mod unrecorded;
 #[cfg(test)]
 pub(super) use sources::source_location_is_allowed;
 use sources::{
@@ -235,6 +236,25 @@ impl SqliteLibraryBackend {
         self.with_authoritative_index_store_locked(|store| {
             Self::read_resource_deletion_metadata(store, resource_id)
         })
+    }
+
+    /// The plan Delete shows: [`Self::resource_deletion_plan`] with the copies nothing records.
+    pub(super) fn whole_deletion_plan(
+        &self,
+        resource: &domain::resource::Resource,
+        head_revision_id: domain::identifiers::RevisionId,
+        projects: &[domain::library::Project],
+        targets: &[HarnessTarget],
+        installations: &[domain::installation::InstallationReceipt],
+    ) -> ResourceDeletionPlan {
+        let resource = self.with_unrecorded_copies(resource.clone(), projects, installations);
+        self.resource_deletion_plan(
+            &resource,
+            head_revision_id,
+            projects,
+            targets,
+            installations,
+        )
     }
 
     pub(super) fn resource_deletion_plan(
@@ -563,10 +583,18 @@ impl SqliteLibraryBackend {
                 .and_then(|id| domain::identifiers::ProjectId::try_new(id).ok());
             if let Some(&index) = artifact_indices.get(&artifact_id) {
                 let existing = &mut artifacts[index];
-                if existing.expected_fingerprint != view.expected_fingerprint {
-                    block_disagreeing_artifact(existing);
+                // A link found beside a delivered copy only leads to it: the receipt, which knows
+                // what Kitling wrote there, says whether the copy changed.
+                let only_leads_there = source
+                    .id
+                    .starts_with(engine::insights::deletion::UNRECORDED_SOURCE)
+                    && !existing.installation_ids.is_empty();
+                if !only_leads_there {
+                    if existing.expected_fingerprint != view.expected_fingerprint {
+                        block_disagreeing_artifact(existing);
+                    }
+                    merge_deletion_review(existing, view.state, view.reason);
                 }
-                merge_deletion_review(existing, view.state, view.reason);
                 existing.project_ids.extend(project_id);
                 existing.harnesses.push(source.harness);
                 existing.scopes.push(source.scope);
@@ -979,6 +1007,31 @@ impl SqliteLibraryBackend {
             &plan.resource_id,
             &plan.precondition,
         )?;
+        let is_recorded = |id: &String| resource.sources.iter().any(|source| source.id == *id);
+        let planned = |id: &String| {
+            plan.artifacts
+                .iter()
+                .any(|artifact| artifact.source_ids.contains(id))
+        };
+        let resource = if plan
+            .artifacts
+            .iter()
+            .flat_map(|artifact| &artifact.source_ids)
+            .all(is_recorded)
+        {
+            resource
+        } else {
+            let mut found =
+                self.with_unrecorded_copies(resource.clone(), &projects, &installations);
+            for source in found.sources.clone() {
+                if !is_recorded(&source.id) && !planned(&source.id) {
+                    found
+                        .remove_source(&source.id)
+                        .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+                }
+            }
+            found
+        };
 
         // Kitling's own delivery adopted back by mistake leaves without its sources: they are
         // another Resource's delivered copy (or Kitling's plugin folder), so only the metadata

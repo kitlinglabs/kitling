@@ -3147,3 +3147,312 @@ fn an_edit_to_a_found_copy_beside_the_plugins_own_is_left_there() -> TestResult 
     assert!(std::fs::read_to_string(&found)?.contains("Mine alone."));
     Ok(())
 }
+
+/// Deletes the one Skill, as the Delete sheet does, and returns what the sheet listed.
+fn delete_skill(home: &PlainHome) -> TestResult<Vec<String>> {
+    let detail = home.detail(ResourceKind::Skill)?;
+    let coordinator = home.harness.coordinator();
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: detail.resource.id.clone(),
+            precondition: detail.precondition(),
+        })?
+    else {
+        return Err("deletion preparation returned another result".into());
+    };
+    let listed = plan
+        .artifacts
+        .iter()
+        .flat_map(|artifact| {
+            std::iter::once(artifact.display_path.clone()).chain(artifact.source_paths.clone())
+        })
+        .collect();
+    mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
+        },
+    )?;
+    Ok(listed)
+}
+
+#[test]
+fn deleting_a_skill_removes_the_copies_kitling_lost_track_of() -> TestResult {
+    let all = [
+        HarnessId::ClaudeCode,
+        HarnessId::Codex,
+        HarnessId::Omp,
+        HarnessId::Antigravity,
+    ];
+    let mut home = PlainHome::new(&all, |home| {
+        write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY)?;
+        write(&home.join(".omp/agent/skills/deploy/SKILL.md"), DEPLOY)?;
+        write(
+            &home.join(".config/opencode/skills/deploy/SKILL.md"),
+            DEPLOY,
+        )?;
+        std::fs::create_dir_all(home.join(".claude/skills"))?;
+        std::os::unix::fs::symlink(
+            "../../.agents/skills/deploy",
+            home.join(".claude/skills/deploy"),
+        )
+    })?;
+    home.settle()?;
+    // Undoing Setup forgets every copy, and the next Setup delivers before it has scanned.
+    home.close_harnesses();
+    home.undo()?;
+    home.harness.runtime.close();
+    home.enabled = all.to_vec();
+    home.harness = open(&home.home, home.root.path(), &all);
+    assert!(home.harness.scheduler().enqueue_refresh());
+    reconcile_everything(&home.harness);
+    home.settle()?;
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(detail.resource.sources.is_empty());
+    let coordinator = home.harness.coordinator();
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: detail.resource.id.clone(),
+            precondition: detail.precondition(),
+        })?
+    else {
+        return Err("deletion preparation returned another result".into());
+    };
+    // Taking it out of one harness is still about that harness's recorded copy alone.
+    for receipt in &detail.installation_receipts {
+        let removal = plan
+            .receipt_removal(receipt.id.as_str())
+            .ok_or("no removal of a recorded copy")?;
+        assert!(removal.artifact.source_ids.is_empty());
+    }
+
+    let listed = delete_skill(&home)?;
+    for copy in [".agents", ".claude", ".omp/agent", ".gemini/config"] {
+        let copy = home.home.join(copy).join("skills/deploy");
+        assert_eq!(
+            std::fs::symlink_metadata(&copy)
+                .map_err(|error| error.kind())
+                .err(),
+            Some(std::io::ErrorKind::NotFound),
+            "{}",
+            copy.display()
+        );
+        assert!(
+            listed.contains(&copy.display().to_string()),
+            "{} in {listed:?}",
+            copy.display()
+        );
+    }
+    // Not a harness that is on.
+    assert!(home.home.join(".config/opencode/skills/deploy").exists());
+    home.settle()?;
+    assert!(home.snapshot()?.resources.is_empty());
+    Ok(())
+}
+
+#[test]
+fn deleting_a_skill_leaves_another_version_under_its_name() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::Codex, HarnessId::Omp], |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", "Run the script.\n")?;
+    let mine = home.home.join(".omp/agent/skills/deploy/SKILL.md");
+    write(
+        &mine,
+        "---\nname: deploy\ndescription: Mine.\n---\n\nMine.\n",
+    )?;
+    let listed = delete_skill(&home)?;
+    assert!(!home.home.join(".agents/skills/deploy").exists());
+    assert!(mine.exists(), "{listed:?}");
+    Ok(())
+}
+
+/// `~/.agents/skills/<folder>` holds a found `deploy`, and `extra` adds to the home before Setup.
+fn home_with_found_deploy(
+    folder: &str,
+    enabled: &[HarnessId],
+    extra: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> TestResult<PlainHome> {
+    let home = PlainHome::new(enabled, |home| {
+        write(
+            &home.join(".agents/skills").join(folder).join("SKILL.md"),
+            DEPLOY,
+        )?;
+        extra(home)
+    })?;
+    home.settle()?;
+    home.settle()?;
+    Ok(home)
+}
+
+fn link(at: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(at.parent().unwrap_or(at))?;
+    std::os::unix::fs::symlink(to, at)
+}
+
+#[test]
+fn deleting_a_skill_whose_folder_is_spelled_in_another_case_lists_each_copy_once() -> TestResult {
+    let enabled = [
+        HarnessId::Codex,
+        HarnessId::ClaudeCode,
+        HarnessId::Antigravity,
+    ];
+    let home = home_with_found_deploy("Deploy", &enabled, |_| Ok(()))?;
+    let detail = home.detail(ResourceKind::Skill)?;
+    let coordinator = home.harness.coordinator();
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: detail.resource.id.clone(),
+            precondition: detail.precondition(),
+        })?
+    else {
+        return Err("deletion preparation returned another result".into());
+    };
+    assert!(plan.is_executable(), "{plan:?}");
+    assert!(
+        plan.artifacts
+            .iter()
+            .flat_map(|artifact| &artifact.source_ids)
+            .all(|id| !id.starts_with(engine::insights::deletion::UNRECORDED_SOURCE)),
+        "{plan:?}"
+    );
+    delete_skill(&home)?;
+    assert!(home.snapshot()?.resources.is_empty());
+    assert!(!home.home.join(".agents/skills/Deploy").exists());
+    Ok(())
+}
+
+#[test]
+fn a_link_to_a_link_never_keeps_a_skill_from_being_deleted() -> TestResult {
+    let enabled = [HarnessId::Codex, HarnessId::ClaudeCode];
+    for through in [".claude/skills/deploy", "dotfiles/deploy"] {
+        let home = home_with_found_deploy("deploy", &enabled, |home| {
+            if through.starts_with("dotfiles") {
+                link(&home.join(through), &home.join(".agents/skills/deploy"))?;
+            }
+            Ok(())
+        })?;
+        link(
+            &home.home.join(".codex/skills/deploy"),
+            &home.home.join(through),
+        )?;
+        delete_skill(&home)?;
+        assert!(home.snapshot()?.resources.is_empty(), "{through}");
+        assert!(!home.home.join(".agents/skills/deploy").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn deleting_a_skill_never_follows_a_link_to_a_folder_it_would_not_look_in() -> TestResult {
+    let enabled = [HarnessId::Codex, HarnessId::ClaudeCode];
+    for target in [
+        ".omp/agent/skills/deploy",
+        ".agents/skills/mine",
+        "notes/deploy",
+    ] {
+        let home = home_with_found_deploy("deploy", &enabled, |_| Ok(()))?;
+        let kept = home.home.join(target).join("SKILL.md");
+        write(&kept, DEPLOY)?;
+        link(
+            &home.home.join(".codex/skills/deploy"),
+            &home.home.join(target),
+        )?;
+        delete_skill(&home)?;
+        assert!(home.snapshot()?.resources.is_empty(), "{target}");
+        assert_eq!(std::fs::read_to_string(&kept)?, DEPLOY, "{target}");
+    }
+    Ok(())
+}
+
+#[test]
+fn deleting_a_projects_skill_leaves_the_persons_own_copy() -> TestResult {
+    let fixture = trust_fixture()?;
+    trust(&fixture)?;
+    observe_and_adopt(&fixture.harness)?;
+    let project_copy = fixture.project.join(".claude/skills/deploy");
+    let own = fixture.home.join(".claude/skills/deploy");
+    write(
+        &own.join("SKILL.md"),
+        &std::fs::read_to_string(project_copy.join("SKILL.md"))?,
+    )?;
+    std::fs::create_dir_all(own.join("scripts"))?;
+    std::fs::copy(
+        project_copy.join("scripts/run.sh"),
+        own.join("scripts/run.sh"),
+    )?;
+    let coordinator = fixture.harness.coordinator();
+    let snapshot = storage::library_store::LibraryStore::open(&fixture.library)?
+        .authoritative_metadata_snapshot()?;
+    let resource = snapshot
+        .resources
+        .iter()
+        .find(|resource| resource.slug.as_str() == "deploy")
+        .ok_or("the Project's Skill was not taken in")?;
+    let CommandResult::Resource { detail, .. } =
+        coordinator.execute(LibraryCommand::ReadResourceReview {
+            generation: coordinator.current_generation()?,
+            resource_id: resource.id.clone(),
+        })?
+    else {
+        return Err("read returned another result".into());
+    };
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: resource.id.clone(),
+            precondition: detail.precondition(),
+        })?
+    else {
+        return Err("deletion preparation returned another result".into());
+    };
+    assert!(!plan.artifacts.is_empty());
+    for artifact in &plan.artifacts {
+        assert_eq!(artifact.scopes, [Scope::Project], "{artifact:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_link_nothing_records_says_nothing_about_the_copy_it_leads_to() -> TestResult {
+    const LIMITED: &str =
+        "---\nname: deploy\ndescription: Ships it.\nallowed-tools: Read\n---\n\nRun it.\n";
+    let enabled = [
+        HarnessId::ClaudeCode,
+        HarnessId::Codex,
+        HarnessId::Antigravity,
+    ];
+    for content in ["Run it.\n", LIMITED] {
+        for target in [".agents/skills/deploy", ".gemini/config/skills/deploy"] {
+            for is_changed in [false, true] {
+                let home = PlainHome::new(&enabled, |_| Ok(()))?;
+                home.create(ResourceKind::Skill, "deploy", content)?;
+                let copy = home.home.join(target);
+                link(&home.home.join(".codex/skills/deploy"), &copy)?;
+                if is_changed {
+                    edit(&copy.join("SKILL.md"), "Run it.", "Mine.")?;
+                }
+                let detail = home.detail(ResourceKind::Skill)?;
+                let coordinator = home.harness.coordinator();
+                let CommandResult::ResourceDeletionPlan { plan, .. } =
+                    coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+                        generation: coordinator.current_generation()?,
+                        resource_id: detail.resource.id.clone(),
+                        precondition: detail.precondition(),
+                    })?
+                else {
+                    return Err("deletion preparation returned another result".into());
+                };
+                assert_eq!(plan.is_executable(), !is_changed, "{target}: {plan:?}");
+                if !is_changed {
+                    delete_skill(&home)?;
+                    assert!(home.snapshot()?.resources.is_empty());
+                    assert!(!copy.exists());
+                    assert!(!home.home.join(".codex/skills/deploy").is_symlink());
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -1702,7 +1702,7 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
                 other => other,
             })?;
 
-        let mut plan = self.resource_deletion_plan(
+        let mut plan = self.whole_deletion_plan(
             &resource,
             head_revision_id,
             &projects,

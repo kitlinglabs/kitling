@@ -1398,3 +1398,72 @@ fn a_deletion_plan_for_a_changed_resource_is_stale() -> Result<(), Box<dyn Error
     );
     Ok(())
 }
+
+#[test]
+fn recovery_reads_a_deletion_that_took_an_unrecorded_copy_along() -> Result<(), Box<dyn Error>> {
+    for (point, recommendation, absent) in [
+        (
+            FailurePoint::TargetWritten,
+            RecoveryRecommendation::Failed,
+            false,
+        ),
+        (
+            FailurePoint::NativeArtifactRemoved,
+            RecoveryRecommendation::Review,
+            true,
+        ),
+    ] {
+        let (library, home, resource, _, coordinator) = setup_installed_cursor_resource()?;
+        let prepare =
+            || -> Result<engine::insights::deletion::ResourceDeletionPlan, Box<dyn Error>> {
+                match coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+                    generation: coordinator.current_generation()?,
+                    resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+                    precondition: current_precondition(&coordinator, &resource.id)?,
+                })? {
+                    CommandResult::ResourceDeletionPlan { plan, .. } => Ok(plan),
+                    _ => Err("plan missing".into()),
+                }
+            };
+        let recorded = PathBuf::from(&prepare()?.artifacts[0].display_path);
+        let copy = home
+            .path()
+            .join(".agents/skills")
+            .join(recorded.file_name().ok_or("no name")?);
+        fs::create_dir_all(&copy)?;
+        fs::copy(recorded.join("SKILL.md"), copy.join("SKILL.md"))?;
+        let plan = prepare()?;
+        assert_eq!(plan.artifacts.len(), 2, "{plan:?}");
+
+        let backend =
+            SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
+        backend.inject_failure(point);
+        let failed = test_coordinator(backend);
+        assert_backend_refused(
+            &failed.execute(LibraryCommand::Mutate {
+                generation: failed.current_generation()?,
+                mutation: LibraryMutation::DeleteResource {
+                    plan: Box::new(plan),
+                },
+            }),
+            |error| injected(error, point),
+        );
+        let operation = LibraryStore::open(library.path())?
+            .operations(Some(OperationLedgerState::RecoveryRequired))?
+            .into_iter()
+            .find(|record| recovery::is_removal(&record.kind))
+            .ok_or("recovery missing")?;
+        let reopened =
+            SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
+        let inspection = reopened.inspect_operation(&operation)?;
+        assert_eq!(inspection.recommendation, recommendation, "{inspection:?}");
+        assert_eq!(
+            inspection
+                .explanation
+                .contains("of 2 native artifacts are absent"),
+            absent,
+            "{inspection:?}"
+        );
+    }
+    Ok(())
+}

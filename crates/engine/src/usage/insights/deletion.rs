@@ -40,6 +40,10 @@ pub enum DeletionBlock {
     ChangedInHarness,
 }
 
+/// Begins the source id of a copy that nothing in the Library records: only deleting the whole
+/// Resource takes it along.
+pub const UNRECORDED_SOURCE: &str = "unrecorded:";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeletionArtifactPlan {
     pub artifact_id: String,
@@ -60,6 +64,28 @@ pub struct DeletionArtifactPlan {
     /// Why a Modified or Blocked artifact stops the deletion; `None` otherwise.
     pub reason: Option<DeletionBlock>,
     pub expected_fingerprint: Option<String>,
+}
+
+impl DeletionArtifactPlan {
+    /// This artifact as the Library records it; `None` when it records none of it.
+    fn recorded(&self) -> Option<Self> {
+        let mut recorded = self.clone();
+        let mut kept = self
+            .source_ids
+            .iter()
+            .map(|id| !id.starts_with(UNRECORDED_SOURCE));
+        let mut kept_paths = kept.clone();
+        let mut kept_aliases = kept.clone();
+        recorded.source_ids.retain(|_| kept.next().unwrap_or(true));
+        recorded
+            .source_paths
+            .retain(|_| kept_paths.next().unwrap_or(true));
+        recorded
+            .source_aliases
+            .retain(|_| kept_aliases.next().unwrap_or(true));
+        (!recorded.source_ids.is_empty() || !recorded.installation_ids.is_empty())
+            .then_some(recorded)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -195,7 +221,7 @@ impl ResourceDeletionPlan {
             .artifacts
             .iter()
             .find(|artifact| artifact.artifact_id == artifact_id)?
-            .clone();
+            .recorded()?;
         Some(AvailabilityRemovalPlan {
             resource_id: self.resource_id.clone(),
             precondition: self.precondition.clone(),
@@ -213,16 +239,16 @@ impl ResourceDeletionPlan {
     /// modified or blocked copy is never removed.
     #[must_use]
     pub fn receipt_removal(&self, installation_id: &str) -> Option<AvailabilityRemovalPlan> {
-        let sole = |artifact: &&DeletionArtifactPlan| {
+        let sole = |artifact: &DeletionArtifactPlan| {
             artifact.source_ids.is_empty()
                 && matches!(artifact.installation_ids.as_slice(), [only] if only == installation_id)
         };
         let artifact = self
             .artifacts
             .iter()
-            .find(sole)
-            .or_else(|| self.linked_aliases.iter().find(sole))?
-            .clone();
+            .chain(&self.linked_aliases)
+            .filter_map(DeletionArtifactPlan::recorded)
+            .find(sole)?;
         Some(AvailabilityRemovalPlan {
             resource_id: self.resource_id.clone(),
             precondition: self.precondition.clone(),

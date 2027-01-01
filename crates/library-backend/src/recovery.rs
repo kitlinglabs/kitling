@@ -120,6 +120,23 @@ struct RemovalArtifact {
     state: RemovalState,
 }
 
+impl RemovalArtifact {
+    fn has_unrecorded(&self) -> bool {
+        self.source_ids
+            .iter()
+            .any(|id| id.starts_with(engine::insights::deletion::UNRECORDED_SOURCE))
+    }
+
+    /// Whether nothing in the Library records it.
+    fn is_unrecorded(&self) -> bool {
+        self.installation_ids.is_empty()
+            && self
+                .source_ids
+                .iter()
+                .all(|id| id.starts_with(engine::insights::deletion::UNRECORDED_SOURCE))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum RemovalState {
@@ -367,6 +384,15 @@ pub(super) fn removal_inspection(
     }
     let (_, projects, targets, receipts) =
         backend.load_resource_deletion_metadata_locked(&resource_id)?;
+    let resource = if evidence
+        .artifacts
+        .iter()
+        .any(RemovalArtifact::has_unrecorded)
+    {
+        backend.with_unrecorded_copies(resource, &projects, &receipts)
+    } else {
+        resource
+    };
     let current = backend.resource_deletion_artifacts(&resource, &projects, &targets, &receipts);
     observe_removal(&evidence, &current, &mut inspection);
     Ok(inspection)
@@ -419,7 +445,17 @@ fn observe_removal(
 ) {
     use engine::recovery::RecoveryTargetObservation;
     if matches!(evidence.mutation, RemovalKind::DeleteResource)
-        && (current.len() != evidence.artifacts.len()
+        && (current.len()
+            != evidence
+                .artifacts
+                .iter()
+                .filter(|artifact| {
+                    !artifact.is_unrecorded()
+                        || current
+                            .iter()
+                            .any(|item| item.artifact_id == artifact.artifact_id)
+                })
+                .count()
             || current.iter().any(|item| {
                 !evidence
                     .artifacts
@@ -438,6 +474,11 @@ fn observe_removal(
             .iter()
             .find(|item| item.artifact_id == artifact.artifact_id)
         else {
+            // Only its own files say that such a copy exists, so without them it is gone.
+            if artifact.is_unrecorded() {
+                missing += 1;
+                continue;
+            }
             inspection.explanation = "A reviewed artifact can no longer be located from its Library relationships. Review its native state manually.".into();
             return;
         };

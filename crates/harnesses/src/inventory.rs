@@ -258,6 +258,12 @@ impl HarnessEnvironment {
         spec(harness).user_discovery_roots(self)
     }
 
+    /// The user folders `harness` loads Skills from, one folder for each Skill in them.
+    #[must_use]
+    pub fn user_skill_folders(&self, harness: HarnessId) -> Vec<PathBuf> {
+        spec(harness).user_skill_folders(self)
+    }
+
     /// Returns native activation roots to watch, including roots that do not exist yet.
     ///
     /// These roots are deliberately broader than discovery roots: a missing primary root must
