@@ -26,16 +26,28 @@ pub(crate) struct ReleaseNotes {
 
 pub(crate) const MOST_LINES: usize = 5;
 
-pub(crate) const NOTES: &[ReleaseNotes] = &[ReleaseNotes {
-    version: "0.1.0",
-    lines: &[
-        "Turn a resource off without deleting it.",
-        "Tag several resources at once, and see what a tag costs each session.",
-        "Version history shows what each update changed.",
-        "Edits made in an AI harness’s own folder come back to your Library.",
-        "Gemini CLI, GitHub Copilot, Cline, Kiro and Amp get your skills, and you can add your own.",
-    ],
-}];
+pub(crate) const NOTES: &[ReleaseNotes] = &[
+    ReleaseNotes {
+        version: "0.2.0",
+        lines: &[
+            "Your Library says when items need a decision, and Review takes you to them.",
+            "When a harness has a different version, choose which one to keep.",
+            "An edit made in one harness now reaches the others.",
+            "Undo setup gives back the files it replaced.",
+            "Delete also removes copies Kitling had lost track of.",
+        ],
+    },
+    ReleaseNotes {
+        version: "0.1.0",
+        lines: &[
+            "Turn a resource off without deleting it.",
+            "Tag several resources at once, and see what a tag costs each session.",
+            "Version history shows what each update changed.",
+            "Edits made in an AI harness’s own folder come back to your Library.",
+            "Gemini CLI, GitHub Copilot, Cline, Kiro and Amp get your skills, and you can add your own.",
+        ],
+    },
+];
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
