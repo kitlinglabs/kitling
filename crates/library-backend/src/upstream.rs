@@ -456,10 +456,13 @@ impl SqliteLibraryBackend {
         }
         let last_check =
             self.with_projection_index_store(|store| store.upstream_check(stored.id.as_str()))?;
+        let same_named =
+            self.with_projection_index_store(|store| store.same_named_skills(stored.id.as_str()))?;
         Ok(UpstreamSourceStatus {
             identity: stored.kind.identity(),
             source: stored.source(),
             members,
+            same_named,
             last_check,
         })
     }

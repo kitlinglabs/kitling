@@ -669,6 +669,7 @@ pub(crate) mod tests {
                 locally_modified: Some(false),
                 updates: engine::upstream::FollowState::Following,
             }],
+            same_named: Vec::new(),
             last_check: check,
         }
     }

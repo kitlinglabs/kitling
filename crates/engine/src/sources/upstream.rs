@@ -571,6 +571,9 @@ pub struct UpstreamSourceStatus {
     /// Host and owner/repository: the source's identity, never a self-declared name.
     pub identity: String,
     pub members: Vec<UpstreamMemberStatus>,
+    /// Skills of the Library that go by the name of one this source has and that no source
+    /// updates, whoever brought them: removing this one leaves them.
+    pub same_named: Vec<LibrarySkill>,
     pub last_check: Option<UpstreamCheck>,
 }
 
@@ -943,6 +946,7 @@ mod tests {
                 members: Vec::new(),
             },
             members: Vec::new(),
+            same_named: Vec::new(),
             last_check: paused.then(|| UpstreamCheck {
                 checked_at_ms: 0,
                 paused: true,

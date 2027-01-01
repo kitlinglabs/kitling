@@ -962,6 +962,32 @@ impl LibraryStore {
             .collect()
     }
 
+    /// The Library's skills that go by the name of a member folder `source_id` has, followed or
+    /// not, and that no source updates.
+    pub fn same_named_skills(
+        &self,
+        source_id: &str,
+    ) -> Result<Vec<engine::upstream::LibrarySkill>, LibraryError> {
+        let names = super::query_vec(
+            &self.connection,
+            "SELECT upstream_path FROM upstream_members WHERE source_id = ?1
+             UNION SELECT upstream_path FROM upstream_known_members WHERE source_id = ?1
+             UNION SELECT upstream_path FROM upstream_check_new_members WHERE source_id = ?1",
+            params![source_id],
+            "read a source's member folders",
+            |row| row.get::<_, String>(0),
+        )?
+        .into_iter()
+        .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
+        .collect::<BTreeSet<_>>();
+        let brought = self.upstream_member_ids()?;
+        let mut skills = self.library_skills()?;
+        skills.retain(|skill| {
+            names.contains(&skill.slug) && !brought.contains(skill.resource_id.as_str())
+        });
+        Ok(skills)
+    }
+
     pub fn upstream_member_ids(&self) -> Result<BTreeSet<String>, LibraryError> {
         Ok(super::query_vec(
             &self.connection,

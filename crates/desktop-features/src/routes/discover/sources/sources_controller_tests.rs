@@ -663,3 +663,64 @@ fn a_follow_read_that_keeps_failing_ends(cx: &mut gpui::TestAppContext) {
         assert!(picks.begin_follow_read().is_some(), "opened again");
     });
 }
+
+#[gpui::test]
+fn removing_a_source_names_the_skills_it_leaves_and_offers_to_delete_them(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::sources_state::tests::status;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    let flow = view.read_with(cx, |view, cx| view.library.read(cx).services().discover);
+    let mut plugin = status(None);
+    let own = domain::identifiers::ResourceId::try_new("my-own-copy")
+        .unwrap_or_else(|error| panic!("{error}"));
+    plugin.same_named = vec![engine::upstream::LibrarySkill {
+        resource_id: own.clone(),
+        name: "cf-cli".to_owned(),
+        slug: "cf-cli".to_owned(),
+    }];
+    let source_id = plugin.source.id.clone();
+    let members = plugin
+        .members
+        .iter()
+        .map(|member| member.resource_id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(members.len(), 1);
+    let deleted = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let ask = |answer: &str, cx: &mut VisualTestContext| {
+        let asked = deleted.clone();
+        flow.update_in(cx, |flow, window, cx| {
+            flow.sources.update(cx, |sources, cx| {
+                sources.receive(Ok(vec![plugin.clone()]), cx);
+            });
+            flow.confirm_remove_source(
+                &source_id,
+                move |targets, _, _| {
+                    *asked.borrow_mut() = Some(
+                        targets
+                            .into_iter()
+                            .map(|target| target.resource_id)
+                            .collect::<Vec<_>>(),
+                    );
+                },
+                window,
+                cx,
+            );
+        });
+        let (_, detail) = cx.pending_prompt().unwrap_or_else(|| panic!("it asks"));
+        assert!(detail.contains("cf-cli"), "{detail}");
+        cx.simulate_prompt_answer(answer);
+        settle_library(cx);
+        deleted.borrow_mut().take()
+    };
+    assert_eq!(
+        ask(&super::delete_members_label(1), cx),
+        Some(members.clone()),
+        "only what it brought"
+    );
+    assert_eq!(
+        ask(&super::delete_same_named_label(1, 1), cx),
+        Some([members, vec![own]].concat())
+    );
+}

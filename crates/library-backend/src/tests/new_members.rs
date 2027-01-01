@@ -599,3 +599,63 @@ fn a_source_never_holds_more_members_than_the_cap() -> Result<(), Box<dyn Error>
     assert_eq!(status(&fixture, &source_id)?.members.len(), 1);
     Ok(())
 }
+
+#[test]
+fn a_source_names_the_skills_it_did_not_bring_but_goes_by() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &git_kind()?, &skills('a', &["deploy"])?, &[])?;
+    let mut own = Vec::new();
+    for name in ["added", "unrelated"] {
+        let created = fixture
+            .coordinator
+            .mutate(LibraryMutation::CreateResource {
+                input: domain::inputs::CreateResourceInput {
+                    name: name.into(),
+                    description: "Mine.".into(),
+                    kind: ResourceKind::Skill,
+                    content: "Mine.\n".into(),
+                    tags: Vec::new(),
+                    invocation_policy: domain::resource::InvocationPolicy::default(),
+                },
+                project_id: None,
+                idempotency_key: None,
+            })?;
+        let CommandResult::Mutation {
+            outcome: MutationOutcome::Resource { resource_id },
+            ..
+        } = created
+        else {
+            return Err("create returned another result".into());
+        };
+        own.push(resource_id);
+    }
+    assert!(status(&fixture, &source_id)?.same_named.is_empty());
+
+    let source = status(&fixture, &source_id)?.source;
+    let found = UpdateCheckWrite::Checked {
+        checked_at_ms: 10,
+        base_pin: source.pin.clone(),
+        kind: source.kind.clone(),
+        outcome: Ok(Some(FoundUpdate {
+            pin: source.pin,
+            changed_members: Vec::new(),
+            new_members: vec![path("skills/added")?],
+        })),
+    };
+    record_check(&fixture, &source_id, found, Actor::app())?;
+    let same_named = |fixture: &Fixture| -> Result<Vec<ResourceId>, Box<dyn Error>> {
+        Ok(status(fixture, &source_id)?
+            .same_named
+            .into_iter()
+            .map(|skill| skill.resource_id)
+            .collect())
+    };
+    assert_eq!(same_named(&fixture)?, own[..1]);
+    // Still so once the new member was turned down.
+    let skip = UpdateCheckWrite::SkipNewMembers {
+        paths: vec![path("skills/added")?],
+    };
+    record_check(&fixture, &source_id, skip, Actor::app())?;
+    assert_eq!(same_named(&fixture)?, own[..1]);
+    Ok(())
+}

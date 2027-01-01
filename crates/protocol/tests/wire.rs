@@ -1118,6 +1118,7 @@ fn golden_source_status_response() -> TestResult {
             locally_modified: Some(false),
             updates: engine::upstream::FollowState::Following,
         }],
+        same_named: Vec::new(),
         last_check: Some(UpstreamCheck {
             checked_at_ms: 1_790_000_000_000,
             last_error: Some(

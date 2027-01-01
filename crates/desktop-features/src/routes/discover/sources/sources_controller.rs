@@ -22,8 +22,8 @@ use crate::routes::resources::resource_route::delete::SourceMemberTarget;
 use crate::routes::resources::resource_route::delete::sheet::OnConfirmed;
 use crate::routes::settings::sources_settings::{
     REMOVE, REMOVE_DETAIL, RemovableMember, STOP_MEMBER_DETAIL, delete_members_label,
-    keep_members_label, remove_marketplace_title, remove_members_detail, remove_title,
-    stop_member_title,
+    delete_same_named_label, keep_members_label, remove_marketplace_title, remove_members_detail,
+    remove_title, same_named_detail, stop_member_title,
 };
 use crate::shell::library_link::LibraryLink;
 use crate::shell::sheet_dialogs::{LazySheet, Sheet};
@@ -75,10 +75,12 @@ enum RemoveAnswer {
 }
 
 /// Asks before removing what brings `members`: they stay without updates, or go too. Deleting is
-/// offered only when the Library still holds one.
+/// offered only when the Library still holds one. The skills under its names that something else
+/// brought (`same_named`) are named, and go only when asked for.
 fn ask_remove(
     title: &str,
     members: &[&UpstreamMemberStatus],
+    same_named: &[&engine::upstream::LibrarySkill],
     window: &mut Window,
     cx: &mut App,
 ) -> impl Future<Output = RemoveAnswer> + use<> {
@@ -93,12 +95,14 @@ fn ask_remove(
         })
         .collect::<Vec<_>>();
     let mut buttons = vec![gpui::PromptButton::cancel("Cancel")];
-    let detail = if targets.is_empty() {
+    let mut answers = vec![RemoveAnswer::Cancel, RemoveAnswer::KeepMembers];
+    let mut detail = if targets.is_empty() {
         buttons.push(gpui::PromptButton::ok(REMOVE));
         REMOVE_DETAIL.to_owned()
     } else {
         buttons.push(gpui::PromptButton::ok(keep_members_label(targets.len())));
         buttons.push(gpui::PromptButton::new(delete_members_label(targets.len())));
+        answers.push(RemoveAnswer::DeleteMembers(targets.clone()));
         let removable = members
             .iter()
             .filter_map(|member| {
@@ -111,6 +115,27 @@ fn ask_remove(
             .collect::<Vec<_>>();
         remove_members_detail(&removable)
     };
+    if !same_named.is_empty() {
+        let names = same_named
+            .iter()
+            .map(|skill| skill.name.clone())
+            .collect::<Vec<_>>();
+        detail = format!("{detail}\n\n{}", same_named_detail(&names));
+        // Without members left, deleting these alone would keep the source.
+        if !targets.is_empty() {
+            buttons.push(gpui::PromptButton::new(delete_same_named_label(
+                targets.len(),
+                same_named.len(),
+            )));
+            let mut all = targets;
+            all.extend(same_named.iter().map(|skill| SourceMemberTarget {
+                resource_id: skill.resource_id.clone(),
+                name: skill.name.clone(),
+                kind: domain::resource::ResourceKind::Skill,
+            }));
+            answers.push(RemoveAnswer::DeleteMembers(all));
+        }
+    }
     let answer = window.prompt(
         gpui::PromptLevel::Warning,
         title,
@@ -120,8 +145,7 @@ fn ask_remove(
     );
     async move {
         match answer.await {
-            Ok(1) => RemoveAnswer::KeepMembers,
-            Ok(2) => RemoveAnswer::DeleteMembers(targets),
+            Ok(index) if index < answers.len() => answers.swap_remove(index),
             _ => RemoveAnswer::Cancel,
         }
     }
@@ -370,7 +394,8 @@ impl DiscoverFlow {
         };
         let title = remove_title(&list_name(&status.source.kind));
         let members = status.members.iter().collect::<Vec<_>>();
-        let answer = ask_remove(&title, &members, window, cx);
+        let same_named = status.same_named.iter().collect::<Vec<_>>();
+        let answer = ask_remove(&title, &members, &same_named, window, cx);
         cx.spawn_in(window, async move |this, cx| match answer.await {
             RemoveAnswer::Cancel => {}
             RemoveAnswer::KeepMembers => {
@@ -424,7 +449,13 @@ impl DiscoverFlow {
             .iter()
             .flat_map(|status| &status.members)
             .collect::<Vec<_>>();
-        let answer = ask_remove(&title, &members, window, cx);
+        let mut same_named = statuses
+            .iter()
+            .flat_map(|status| &status.same_named)
+            .collect::<Vec<_>>();
+        same_named.sort_by_key(|skill| &skill.resource_id);
+        same_named.dedup_by_key(|skill| &skill.resource_id);
+        let answer = ask_remove(&title, &members, &same_named, window, cx);
         cx.spawn_in(window, async move |this, cx| match answer.await {
             RemoveAnswer::Cancel => {}
             RemoveAnswer::KeepMembers => {

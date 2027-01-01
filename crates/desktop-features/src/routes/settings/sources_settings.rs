@@ -195,6 +195,36 @@ pub(crate) fn remove_members_detail(members: &[RemovableMember]) -> String {
     format!("It brought {things} into your Library and every harness: {listed}.")
 }
 
+/// Says that skills under the source's names stay, since something else brought them.
+pub(crate) fn same_named_detail(names: &[String]) -> String {
+    let mut listed = names
+        .iter()
+        .take(LISTED_MEMBERS)
+        .map(|name| visible_text(name))
+        .collect::<Vec<_>>();
+    let more = names.len().saturating_sub(LISTED_MEMBERS);
+    if more > 0 {
+        listed.push(format!("{more} more"));
+    }
+    let listed = join_names(&listed);
+    if names.len() == 1 {
+        format!(
+            "You also have a skill with the name of one of its skills that it doesn’t update: \
+             {listed}. Removing the source leaves it."
+        )
+    } else {
+        format!(
+            "You also have {} skills with the names of its skills that it doesn’t update: \
+             {listed}. Removing the source leaves them.",
+            names.len()
+        )
+    }
+}
+
+pub(crate) fn delete_same_named_label(members: usize, same_named: usize) -> String {
+    format!("Delete all {} everywhere", members + same_named)
+}
+
 pub(crate) const fn keep_members_label(count: usize) -> &'static str {
     if count == 1 {
         "Keep it, stop updates"
@@ -990,6 +1020,12 @@ mod tests {
             remove_members_detail(&many).ends_with("skill-6, skill-7 and 2 more."),
             "{}",
             remove_members_detail(&many)
+        );
+        // Also true of one the source brought and stopped updating.
+        assert_eq!(
+            same_named_detail(&["lint".to_owned()]),
+            "You also have a skill with the name of one of its skills that it doesn’t update: \
+             lint. Removing the source leaves it."
         );
         assert_eq!(keep_members_label(1), "Keep it, stop updates");
         assert_eq!(keep_members_label(4), "Keep them, stop updates");
