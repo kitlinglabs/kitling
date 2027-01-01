@@ -17,6 +17,7 @@ use crate::debounce::Debounced;
 use crate::routes::library::library_collection_view::{
     ResourceCollectionEvent, ResourceCollectionView, ResourceRowAction,
 };
+use crate::routes::library::library_presenters::RowFix;
 use crate::routes::library::library_projection::{
     KindFilter, global_instruction_summaries_from_read_model,
 };
@@ -655,6 +656,7 @@ impl ResourceRoute {
                 self.set_not_synced(*only, cx);
                 self.focus_collection(window, cx);
             }
+            ResourceCollectionEvent::RowFix(fix) => self.fix_row(fix, window, cx),
             ResourceCollectionEvent::TagSelected { tag, add } => {
                 self.tag_selected(tag, *add, window, cx);
             }
@@ -666,6 +668,30 @@ impl ResourceRoute {
             | ResourceCollectionEvent::KindFilter(_)
             | ResourceCollectionEvent::HarnessFilter(_)
             | ResourceCollectionEvent::Create(_) => {}
+        }
+    }
+
+    fn fix_row(&self, fix: &RowFix, window: &mut Window, cx: &mut Context<Self>) {
+        match fix {
+            RowFix::Use { mutation, .. } => {
+                self.submit_target_choices(vec![mutation.as_ref().clone()], window, cx);
+            }
+            RowFix::DeleteDuplicate {
+                resource_id,
+                name,
+                kind,
+            } => self.request_source_deletion(
+                vec![delete::SourceMemberTarget {
+                    resource_id: resource_id.clone(),
+                    name: name.clone(),
+                    kind: *kind,
+                }],
+                None,
+                window,
+                cx,
+            ),
+            // Opens the details, as the row itself does.
+            RowFix::Review => {}
         }
     }
 

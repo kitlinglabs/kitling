@@ -681,6 +681,7 @@ fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_o
             resource_id: skill_id,
             name: "fix-lint".to_owned(),
             kind: ResourceKind::Skill,
+            is_duplicate: false,
         })
     );
 

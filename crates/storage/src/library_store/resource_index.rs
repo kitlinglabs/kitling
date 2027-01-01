@@ -1244,6 +1244,7 @@ fn resource_list_entry_from_row(
         plugin,
         loaded_paths: Vec::new(),
         name_taken_in: Vec::new(),
+        name_clashes: Vec::new(),
     })
 }
 

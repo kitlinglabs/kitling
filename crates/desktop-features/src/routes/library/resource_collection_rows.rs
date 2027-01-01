@@ -9,8 +9,9 @@ use crate::features::resource_components::{
     kind_label, kind_tile as resource_kind_tile, resource_kind_icon,
 };
 use crate::routes::library::library_presenters::{
-    ResourceRowLabels, ResourceRows, resource_grid_row_count, resource_sort_uses_activity,
-    resource_usage_caption, resource_usage_level, row_description, rows_show_kind_icon,
+    ResourceListPresentation, ResourceRowLabels, ResourceRows, RowFix, resource_grid_row_count,
+    resource_sort_uses_activity, resource_usage_caption, resource_usage_level, row_description,
+    row_fixes, rows_show_kind_icon,
 };
 use crate::routes::library::library_projection::ResourceListView;
 use crate::routes::library::project_page_header::ProjectKinds;
@@ -23,6 +24,7 @@ use crate::routes::resources::resource_presenters::{
 use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
 use crate::routes::resources::run_with::row_claude_command;
 use crate::routes::resources::selection::SelectedResource;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
@@ -39,7 +41,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
     checkbox::Checkbox,
     h_flex,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -55,6 +57,17 @@ struct RowDisplay {
     show_kind: bool,
     /// Settings › General, Compact list: name and description on one line.
     compact: bool,
+    decisions: RowDecisions,
+}
+
+/// How much of a decision its row shows.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RowDecisions {
+    /// The icon alone: the page lists everything.
+    Icon,
+    /// Why, in place of the description: beside the details, which offer the ways on.
+    Reason,
+    ReasonAndFixes,
 }
 
 #[derive(Clone, Copy)]
@@ -77,6 +90,7 @@ const DESCRIPTION_TOOLTIP_MAX_WIDTH: f32 = 360.;
 const DESCRIPTION_TOOLTIP_MAX_LINES: usize = 8;
 const OFF_KIND_ICON_OPACITY: f32 = 0.6;
 const OFF_DESCRIPTION_OPACITY: f32 = 0.75;
+const OTHER_VERSION_KEPT: &str = "The other version stays in Version history.";
 const OFF_PILL_TOOLTIP: &str = "In your Library only, not delivered to any AI harness";
 
 /// A row's element id, keyed by its Resource rather than its position, so element state
@@ -164,6 +178,15 @@ impl ResourceCollectionView {
             show_kind: rows_show_kind_icon(model.kind_filter)
                 && route.project_kinds().is_none_or(ProjectKinds::mixed),
             compact,
+            decisions: if !model.lists_not_synced() {
+                RowDecisions::Icon
+            } else if self.presentation == ResourceListPresentation::MasterDetail
+                || self.selection.read(cx).many().is_some()
+            {
+                RowDecisions::Reason
+            } else {
+                RowDecisions::ReasonAndFixes
+            },
         }
     }
 
@@ -314,11 +337,10 @@ impl ResourceCollectionView {
         let wants_more_tools = self.wants_more_tools(row, cx);
         let dim_off = labels.off;
         let source = self.row_source(row, cx);
-        let description: SharedString = match (&labels.problem, &labels.edit_lead) {
-            (Some(problem), _) => problem.clone(),
-            (None, Some(lead)) => row_description(&labels.description, lead).into(),
-            (None, None) => labels.description.clone(),
-        };
+        let description: SharedString = labels.edit_lead.as_ref().map_or_else(
+            || labels.description.clone(),
+            |lead| row_description(&labels.description, lead).into(),
+        );
         div()
             .id(resource_item_id("resource-card", labels))
             .test_support()
@@ -384,7 +406,10 @@ impl ResourceCollectionView {
                                 )),
                         )
                     })
-                    .child(Self::render_row_heading(labels, source, wants_more_tools, cx).flex_1())
+                    .child(
+                        Self::render_row_heading(labels, source, wants_more_tools, true, cx)
+                            .flex_1(),
+                    )
                     .when(display.show_usage, |this| {
                         this.child(Self::render_usage(labels, &row.insights, None, cx))
                     }),
@@ -398,9 +423,7 @@ impl ResourceCollectionView {
                     .min_w_0()
                     .text_xs()
                     .line_height(px(GRID_DESCRIPTION_LINE_HEIGHT))
-                    .text_color(if labels.problem.is_some() {
-                        cx.theme().warning
-                    } else if dim_off {
+                    .text_color(if dim_off {
                         cx.theme().muted_foreground.opacity(OFF_DESCRIPTION_OPACITY)
                     } else {
                         cx.theme().muted_foreground
@@ -558,12 +581,13 @@ impl ResourceCollectionView {
         labels: &ResourceRowLabels,
         source: Option<SharedString>,
         wants_more_tools: bool,
+        warns: bool,
         cx: &App,
     ) -> gpui::Div {
         h_flex()
             .min_w_0()
             .gap_3()
-            .child(Self::render_row_name(labels, wants_more_tools, cx))
+            .child(Self::render_row_name(labels, wants_more_tools, warns, cx))
             .children(Self::render_row_source(labels, source, cx).map(gpui::Styled::ml_auto))
     }
 
@@ -594,7 +618,12 @@ impl ResourceCollectionView {
         Some(part)
     }
 
-    fn render_row_name(labels: &ResourceRowLabels, wants_more_tools: bool, cx: &App) -> gpui::Div {
+    fn render_row_name(
+        labels: &ResourceRowLabels,
+        wants_more_tools: bool,
+        warns: bool,
+        cx: &App,
+    ) -> gpui::Div {
         let id = labels.accessibility_id.clone();
         let dim_off = labels.off;
         h_flex()
@@ -631,6 +660,61 @@ impl ResourceCollectionView {
             .when(wants_more_tools, |this| {
                 this.child(Self::render_request_marker(cx))
             })
+            // The row's own label ends with it, so the icon isn't read twice.
+            .when_some(labels.problem.clone().filter(|_| warns), |this, problem| {
+                this.child(
+                    div()
+                        .id(resource_item_id("resource-row-problem", labels))
+                        .debug_selector(|| "resource-row-problem".to_owned())
+                        .flex_none()
+                        .tooltip(move |window, cx| Tooltip::new(problem.clone()).build(window, cx))
+                        .child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size_3p5()
+                                .text_color(cx.theme().warning),
+                        ),
+                )
+            })
+    }
+
+    /// The ways on for a row that needs a decision.
+    fn render_row_fixes(
+        row: &ResourceListEntry,
+        labels: &ResourceRowLabels,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        h_flex()
+            .flex_none()
+            .gap_2()
+            .children(row_fixes(row).into_iter().enumerate().map(|(index, fix)| {
+                let label = fix.label();
+                let action = match fix {
+                    RowFix::Review => ResourceCollectionEvent::Select {
+                        resource_id: row.id.clone(),
+                    },
+                    fix => ResourceCollectionEvent::RowFix(fix),
+                };
+                app_button(
+                    (
+                        resource_item_id("resource-row-fix", labels),
+                        index.to_string(),
+                    ),
+                    ButtonRole::Neutral,
+                )
+                .small()
+                .label(label)
+                .when(
+                    matches!(action, ResourceCollectionEvent::RowFix(RowFix::Use { .. })),
+                    |button| button.tooltip(OTHER_VERSION_KEPT),
+                )
+                .accessibility_label(format!("{label} for {}", labels.name))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    // The row's own click would open its details.
+                    cx.stop_propagation();
+                    cx.emit(action.clone());
+                }))
+            }))
+            .into_any_element()
     }
 
     /// The name harnesses use, where it is not the title, then more of the description.
@@ -671,10 +755,13 @@ impl ResourceCollectionView {
         let dim_off = labels.off;
         // One muted line (about 100 characters), so the eye scans names; the tooltip previews
         // more of the description. A row without one draws none, so its name centres on the row.
-        let description_text = labels
+        // Where every row has one, the icon would say nothing.
+        let warns = display.decisions == RowDecisions::Icon;
+        let reason = labels
             .problem
-            .clone()
-            .unwrap_or_else(|| labels.description.clone());
+            .as_ref()
+            .filter(|_| display.decisions != RowDecisions::Icon);
+        let description_text = reason.unwrap_or(&labels.description).clone();
         let has_description = !description_text.is_empty();
         let description = has_description.then(|| {
             let tooltip = Self::description_tooltip(labels);
@@ -686,8 +773,8 @@ impl ResourceCollectionView {
                     RESOURCE_DESCRIPTION_MAX_WIDTH
                 }))
                 .text_xs()
-                .text_color(if labels.problem.is_some() {
-                    cx.theme().warning
+                .text_color(if reason.is_some() {
+                    cx.theme().foreground
                 } else if dim_off {
                     cx.theme().muted_foreground.opacity(OFF_DESCRIPTION_OPACITY)
                 } else {
@@ -698,11 +785,7 @@ impl ResourceCollectionView {
                 .child(description_text)
         });
         // An edit made in a harness folder leads the line in the foreground colour.
-        let description = match labels
-            .edit_lead
-            .as_ref()
-            .filter(|_| labels.problem.is_none())
-        {
+        let description = match labels.edit_lead.as_ref().filter(|_| reason.is_none()) {
             Some(lead) => Some(
                 h_flex()
                     .min_w_0()
@@ -726,7 +809,7 @@ impl ResourceCollectionView {
                             .min_w_0()
                             .gap_3()
                             .child(
-                                Self::render_row_name(labels, wants_more_tools, cx)
+                                Self::render_row_name(labels, wants_more_tools, warns, cx)
                                     .flex_shrink_0()
                                     .max_w(px(COMPACT_NAME_MAX_WIDTH)),
                             )
@@ -748,6 +831,7 @@ impl ResourceCollectionView {
                                 labels,
                                 source,
                                 wants_more_tools,
+                                warns,
                                 cx,
                             ))
                             .children(description),
@@ -919,7 +1003,11 @@ impl ResourceCollectionView {
                         row.kind, labels, selected, labels.off, cx,
                     ))
                 })
-                .child(copy),
+                .child(copy)
+                .when(
+                    display.decisions == RowDecisions::ReasonAndFixes && labels.problem.is_some(),
+                    |this| this.child(Self::render_row_fixes(row, labels, cx)),
+                ),
         )
         .when(index + 1 < count, |this| {
             this.child(
@@ -1125,6 +1213,7 @@ mod tests {
                             &labels,
                             Some("a-long-plugin-name-from-somewhere".into()),
                             false,
+                            true,
                             cx,
                         ))
                         .into_any_element()

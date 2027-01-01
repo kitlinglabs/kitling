@@ -255,6 +255,16 @@ pub struct ResourceListEntry {
     /// Active harnesses that wait for it because something else has its name there, as the last
     /// delivery pass found them.
     pub name_taken_in: Vec<HarnessId>,
+    /// What has its name there instead, read from disk; empty unless the page lists only the
+    /// Resources that wait ([`ResourcePage::not_synced`]).
+    pub name_clashes: Vec<NameClash>,
+}
+
+/// One thing that has a Resource's place in some harnesses.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NameClash {
+    pub harnesses: Vec<HarnessId>,
+    pub copy: TakenCopy,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -526,6 +536,9 @@ pub struct OtherResource {
     pub resource_id: ResourceId,
     pub name: String,
     pub kind: ResourceKind,
+    /// Whether this Resource has all it holds, tags and earlier versions too, apart from its
+    /// name, and no source updates it: deleting it loses nothing.
+    pub is_duplicate: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -751,6 +764,7 @@ impl From<&Resource> for ResourceListEntry {
             plugin: resource.plugin().map(str::to_owned),
             loaded_paths: Vec::new(),
             name_taken_in: Vec::new(),
+            name_clashes: Vec::new(),
         }
     }
 }

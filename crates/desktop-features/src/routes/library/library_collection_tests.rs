@@ -1120,8 +1120,8 @@ fn menu_labels(cx: &mut gpui::VisualTestContext) -> Vec<String> {
 }
 
 #[gpui::test]
-fn not_synced_is_a_filter_while_something_is_not(cx: &mut gpui::TestAppContext) {
-    use crate::routes::library::library_presenters::{NOT_SYNCED, resource_count_label};
+fn what_needs_a_decision_is_counted_above_the_list_and_listed_alone(cx: &mut gpui::TestAppContext) {
+    use crate::routes::library::library_presenters::{NEEDS_DECISION, resource_count_label};
     let (view, _, cx) = mount(cx, Route::Agents, 0, ShellFrame::uncached);
     let accept = |not_synced: usize, cx: &mut gpui::VisualTestContext| {
         view.update(cx, |view, cx| {
@@ -1148,7 +1148,7 @@ fn not_synced_is_a_filter_while_something_is_not(cx: &mut gpui::TestAppContext) 
     click_rendered_id("resource-filter", cx);
     let labels = menu_labels(cx);
     assert!(
-        !labels.iter().any(|label| label.starts_with(NOT_SYNCED)),
+        !labels.iter().any(|label| label.starts_with(NEEDS_DECISION)),
         "{labels:?}"
     );
     cx.simulate_keystrokes("escape");
@@ -1156,7 +1156,7 @@ fn not_synced_is_a_filter_while_something_is_not(cx: &mut gpui::TestAppContext) 
 
     accept(3, cx);
     click_rendered_id("resource-filter", cx);
-    let item = format!("{NOT_SYNCED}, {}", resource_count_label(3));
+    let item = format!("{NEEDS_DECISION}, {}", resource_count_label(3));
     let center = cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
@@ -1174,6 +1174,20 @@ fn not_synced_is_a_filter_while_something_is_not(cx: &mut gpui::TestAppContext) 
     ));
     click_rendered_id("remove-not-synced-filter", cx);
     assert!(!not_synced(cx));
+
+    accept(0, cx);
+    assert!(!crate::test_harness::drawn("resource-decisions", cx));
+    accept(3, cx);
+    assert_eq!(
+        crate::test_harness::label_of("resource-decisions", cx).as_deref(),
+        Some("3 agents need a decision")
+    );
+    click_rendered_id("resource-show-decisions", cx);
+    assert!(not_synced(cx));
+    assert!(
+        !crate::test_harness::drawn("resource-decisions", cx),
+        "the page already lists them"
+    );
 }
 
 #[gpui::test]

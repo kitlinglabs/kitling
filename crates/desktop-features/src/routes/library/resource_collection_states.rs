@@ -1,13 +1,16 @@
 //! What the collection shows in place of its rows, or above them: the empty and no-results
 //! states, a failed load or refresh, and the Off banner.
 
-use super::{CollectionEmitter, CreateIntent, ResourceCollectionEvent, ResourceCollectionView};
+use super::{
+    CollectionEmitter, CreateIntent, ResourceCollectionEvent, ResourceCollectionView, toolbar,
+};
 use crate::actions::ShowSetup;
 use crate::features::resource_components::{off_icon, resource_kind_icon};
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::presenters::FINISH_SETUP;
 use crate::routes::library::library_presenters::{
-    SetupEmptyState, kind_count_label, kind_nouns, new_kind_label, setup_empty_state,
+    SetupEmptyState, decisions_line, kind_count_label, kind_nouns, new_kind_label,
+    setup_empty_state,
 };
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
 use crate::routes::library::library_status::RefreshFailureCopy;
@@ -22,7 +25,7 @@ use domain::{harness::HarnessId, resource::ResourceKind};
 use gpui::{App, Context, IntoElement, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, IconName, h_flex,
+    ActiveTheme as _, Icon, IconName, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -44,11 +47,15 @@ pub(super) enum NoResultsCriteria {
     Filters,
     SearchAndFilters(String),
     NothingOff,
+    /// The page lists only what needs a decision, and nothing does.
+    AllDecided,
     AllOff(usize),
     /// A search that only off ones match, while the page lists the ones that are on.
     OffMatches(String, usize),
 }
 
+const ALL_DECIDED_TITLE: &str = "Nothing needs a decision";
+const SHOW_ALL: &str = "Show all";
 const NOTHING_OFF_TITLE: &str = "Nothing is off";
 const NOTHING_OFF_DESCRIPTION: &str =
     "A skill, agent or command you turn off stays here, and no AI harness loads it.";
@@ -90,6 +97,14 @@ impl NoResultsCriteria {
         }
     }
 
+    fn title(&self, kind: KindFilter) -> String {
+        match self {
+            Self::NothingOff => NOTHING_OFF_TITLE.to_owned(),
+            Self::AllDecided => ALL_DECIDED_TITLE.to_owned(),
+            _ => no_results_title(kind),
+        }
+    }
+
     /// What a page of `kind` says, and its button.
     fn copy(&self, kind: KindFilter) -> (String, &'static str) {
         let (_, nouns) = kind_nouns(kind);
@@ -97,6 +112,13 @@ impl NoResultsCriteria {
             Self::Search(query) => (format!("No {nouns} match “{query}”."), CLEAR_SEARCH),
             Self::Filters => (format!("No {nouns} match these filters."), CLEAR_FILTERS),
             Self::NothingOff => (NOTHING_OFF_DESCRIPTION.to_owned(), SHOW_ON),
+            Self::AllDecided => (
+                format!(
+                    "When an AI harness has something else with the name of one of your {nouns}, \
+                     it shows here."
+                ),
+                SHOW_ALL,
+            ),
             Self::AllOff(count) => (all_off_description(*count, kind), SHOW_OFF),
             Self::OffMatches(query, count) => (
                 format!(
@@ -163,6 +185,47 @@ impl ResourceCollectionView {
             .aria_label(OFF_BANNER)
             .child(off_icon().size_3p5().flex_none())
             .child(div().min_w_0().child(OFF_BANNER))
+            .into_any_element()
+    }
+
+    /// How many items the whole page has that need a decision; `None` for none, and where a
+    /// search or a filter, or selecting several, already narrows what the person looks at.
+    pub(super) fn undecided(&self, view: &ResourceListView, cx: &App) -> Option<usize> {
+        let model = self.library_route.read(cx).model();
+        let count = view.page.as_ref()?.not_synced_count;
+        (count > 0
+            && model.workspace_selection.project_id().is_none()
+            && !model.only_off
+            && !toolbar::has_filter_chips(self.library_route.read(cx))
+            && model.search.read(cx).value().is_empty()
+            && self.selection.read(cx).many().is_none())
+        .then_some(count)
+    }
+
+    pub(super) fn render_decisions_line(
+        kind: KindFilter,
+        count: usize,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let line = decisions_line(kind, count);
+        Self::notice_slot("resource-decisions", cx)
+            .aria_label(line.clone())
+            .text_color(cx.theme().foreground)
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size_3p5()
+                    .flex_none()
+                    .text_color(cx.theme().warning),
+            )
+            .child(div().flex_1().min_w_0().child(line))
+            .child(
+                app_button("resource-show-decisions", ButtonRole::Neutral)
+                    .label("Review")
+                    .accessibility_label("Review what needs a decision")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ResourceCollectionEvent::NotSyncedFilter(true));
+                    })),
+            )
             .into_any_element()
     }
 
@@ -454,8 +517,7 @@ impl ResourceCollectionView {
                         )
                     },
                 ),
-                None if nothing_off => (NOTHING_OFF_TITLE.to_owned(), description),
-                None => (no_results_title(kind), description),
+                None => (criteria.title(kind), description),
             }
         };
         let mut actions = h_flex().gap_2();

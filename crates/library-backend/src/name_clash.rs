@@ -89,8 +89,7 @@ impl SqliteLibraryBackend {
         if holds(resource) {
             return Ok(false);
         }
-        let snapshot =
-            self.with_projection_index_store(LibraryStore::authoritative_metadata_snapshot)?;
+        let snapshot = self.library_metadata()?;
         Ok(snapshot
             .resources
             .iter()
@@ -334,6 +333,7 @@ impl SqliteLibraryBackend {
                             resource_id: other.id.clone(),
                             name: other.name.clone(),
                             kind: other.kind,
+                            is_duplicate: false,
                         },
                     )));
                 }

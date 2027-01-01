@@ -7,7 +7,7 @@
 //! route notification draws only the visible rows.
 
 use crate::routes::library::library_presenters::{
-    ResourceListPresentation, resource_grid_row_count, resource_list_label,
+    ResourceListPresentation, RowFix, resource_grid_row_count, resource_list_label,
 };
 use crate::routes::library::library_presenters::{SetupEmptyState, setup_empty_state};
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
@@ -127,6 +127,8 @@ pub(crate) enum ResourceCollectionEvent {
     TagFilter(Option<engine::queries::ResourceTagFilter>),
     RemoveSourceFilter,
     NotSyncedFilter(bool),
+    /// A way on beside a row that needs a decision.
+    RowFix(RowFix),
     TagSelected {
         tag: String,
         add: bool,
@@ -383,6 +385,21 @@ impl ResourceCollectionView {
         }
     }
 
+    /// Cards have no room for why each item needs a decision and what to do about it, so a page
+    /// of those is a list whatever the preference.
+    pub(super) fn collection_layout(
+        &self,
+        presentation: ResourceListPresentation,
+        cx: &App,
+    ) -> LibraryLayout {
+        let model = self.library_route.read(cx).model();
+        if model.lists_not_synced() {
+            LibraryLayout::List
+        } else {
+            presentation.collection_view(model.preferred_collection_view)
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn render_collection(
         &self,
@@ -393,19 +410,30 @@ impl ResourceCollectionView {
     ) -> gpui::AnyElement {
         let visible_count = view.visible_count();
         let route = self.library_route.read(cx);
-        let collection_view = presentation.collection_view(route.model().preferred_collection_view);
+        let collection_view = self.collection_layout(presentation, cx);
         let harness = route.model().harness_filter;
         let only_off = route.model().only_off;
         let kind = route.model().kind_filter;
         let chips = toolbar::has_filter_chips(route);
         let library_is_empty = self.nothing_here(view, cx);
         let other_filters = chips;
-        let no_results_criteria = NoResultsCriteria::new(
-            route.model().search.read(cx).value().as_ref(),
-            other_filters,
-            only_off,
-            view.off_count,
-        );
+        let model = route.model();
+        let only_undecided = model.lists_not_synced()
+            && !only_off
+            && harness.is_none()
+            && model.tag_filter.is_none()
+            && model.source_filter.is_none()
+            && model.search.read(cx).value().trim().is_empty();
+        let no_results_criteria = if only_undecided {
+            NoResultsCriteria::AllDecided
+        } else {
+            NoResultsCriteria::new(
+                route.model().search.read(cx).value().as_ref(),
+                other_filters,
+                only_off,
+                view.off_count,
+            )
+        };
         let resource_grid_rows = resource_grid_row_count(visible_count, self.grid_columns.into());
         let list_label = harness.map_or_else(
             || resource_list_label("Library", visible_count),
@@ -526,6 +554,10 @@ impl ResourceCollectionView {
             .when(only_off && rows_shown, |this| {
                 this.child(Self::render_off_banner(cx))
             })
+            .when_some(
+                self.undecided(view, cx).filter(|_| rows_shown),
+                |this, count| this.child(Self::render_decisions_line(kind, count, cx)),
+            )
             // Beside the details the On | Off choice is inside Filter, so the list says what
             // it leaves out.
             .when(

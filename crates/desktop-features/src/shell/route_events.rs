@@ -146,6 +146,7 @@ impl KitlingDesktop {
             | ResourceCollectionEvent::TagFilter(_)
             | ResourceCollectionEvent::RemoveSourceFilter
             | ResourceCollectionEvent::NotSyncedFilter(_)
+            | ResourceCollectionEvent::RowFix(_)
             | ResourceCollectionEvent::TagSelected { .. } => {}
         }
     }

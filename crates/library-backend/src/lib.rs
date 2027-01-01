@@ -68,6 +68,7 @@ pub(crate) mod operation_kinds;
 mod own_copies;
 mod own_delivery;
 pub mod own_writes;
+mod page_metadata;
 mod plugin_adoption;
 pub mod plugin_cache;
 mod plugin_duplicates;
@@ -209,6 +210,7 @@ pub struct SqliteLibraryBackend {
     edit_flow: edit_flow::EditFlow,
     sync_guard: sync_guard::SyncGuard,
     last_bundle: last_bundle::LastBundleCache,
+    page_metadata: page_metadata::PageMetadata,
     /// Set only for a throwaway copy of the Library ([`Self::for_preview`]).
     preview: bool,
     runtime_evidence: Vec<(HarnessId, HarnessRuntimeEvidence)>,
@@ -403,6 +405,7 @@ impl SqliteLibraryBackend {
             edit_flow: edit_flow::EditFlow::default(),
             sync_guard: sync_guard::SyncGuard::default(),
             last_bundle: last_bundle::LastBundleCache::default(),
+            page_metadata: page_metadata::PageMetadata::default(),
             preview: false,
             runtime_evidence: Vec::new(),
             token_footprints_initialized: false,

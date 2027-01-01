@@ -217,7 +217,7 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let opened = |state: &str| {
         Ok::<_, InvalidScenarioId>(
             after_a_refresh(ScenarioRoute::Skills, state)?.act(Act::Click(Query::name(
-                "release-check, Skill in the Library, Not synced to Codex",
+                "release-check, Skill in the Library, Codex has something else with this name",
             ))),
         )
     };
@@ -250,19 +250,36 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::button("Review")))
             .expect(Expectation::Present(Query::button("Edit")))
             .expect(Expectation::Absent(Query::id("saved-review-other-version"))),
-        // Filter counts what isn't synced, and lists only that.
-        after_a_refresh(ScenarioRoute::Skills, "not-synced")?
-            .act(Act::Click(Query::button("Filter")))
-            .act(Act::Click(
-                Query::role(RoleName::Native(gpui::Role::MenuItem)).named("Not synced, 1 resource"),
-            ))
-            .act(Act::WaitMs(500))
+        // One line above the list counts what needs a decision; each keeps its description.
+        after_a_refresh(ScenarioRoute::Skills, "needs-decision")?.expect(Expectation::Present(
+            Query::name("1 skill needs a decision"),
+        )),
+        // Review lists only those, each with its reason and the ways on.
+        after_a_refresh(ScenarioRoute::Skills, "needs-decision-review")?
+            .act(Act::Click(Query::button("Review what needs a decision")))
+            .act(Act::WaitMs(1_000))
             .expect(Expectation::Present(Query::id(
                 "resource-not-synced-filter-chip",
+            )))
+            .expect(Expectation::Present(Query::button(
+                "Use theirs for release-check",
+            )))
+            .expect(Expectation::Present(Query::button(
+                "Use mine for release-check",
             )))
             .expect(Expectation::Count {
                 query: Query::role(RoleName::Listitem),
                 count: 1,
+            }),
+        after_a_refresh(ScenarioRoute::Skills, "needs-decision-settled")?
+            .act(Act::Click(Query::button("Review what needs a decision")))
+            .act(Act::WaitMs(1_000))
+            .act(Act::Click(Query::button("Use theirs for release-check")))
+            .act(Act::WaitMs(4_000))
+            .expect(Expectation::Present(Query::button("Show all")))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 0,
             }),
         // The harnesses chip lists each harness with its own command to copy.
         opened("harnesses-list")?
@@ -280,7 +297,7 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::WaitMs(4_000))
             .expect(Expectation::Absent(line.clone()))
             .expect(Expectation::Absent(Query::name(
-                "release-check, Skill in the Library, Not synced to Codex",
+                "release-check, Skill in the Library, Codex has something else with this name",
             ))),
         opened("other-version-used")?
             .act(Act::Click(Query::button("Review")))
@@ -289,7 +306,7 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::WaitMs(4_000))
             .expect(Expectation::Absent(line.clone()))
             .expect(Expectation::Absent(Query::name(
-                "release-check, Skill in the Library, Not synced to Codex",
+                "release-check, Skill in the Library, Codex has something else with this name",
             ))),
         opened("other-version-kept")?
             .act(Act::Click(Query::button("Review")))

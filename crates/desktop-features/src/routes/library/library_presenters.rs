@@ -277,7 +277,8 @@ pub struct ResourceRowLabels {
     pub installed_nowhere: bool,
     pub off: bool,
     pub edit_lead: Option<SharedString>,
-    /// What needs the person ("Not synced to Cursor"), in place of the description.
+    /// What needs the person ("Cursor has something else with this name"): the warning icon's
+    /// tooltip, or the line itself where the page lists only what needs a decision.
     pub problem: Option<SharedString>,
     /// The name harnesses use, where it is not the title.
     pub full_name: Option<SharedString>,
@@ -286,17 +287,140 @@ pub struct ResourceRowLabels {
 }
 
 /// What the Filter menu calls the rows [`name_taken_problem`] says something about.
-pub(crate) const NOT_SYNCED: &str = "Not synced";
+pub(crate) const NEEDS_DECISION: &str = "Needs a decision";
 
-/// "Not synced to Cursor", for harnesses something else has the row's name in.
+/// "4 skills need a decision", above the list.
+pub(crate) fn decisions_line(kind: KindFilter, count: usize) -> String {
+    let need = if count == 1 { "needs" } else { "need" };
+    format!("{} {need} a decision", kind_count_label(kind, count))
+}
+
+/// "Cursor has something else with this name", for harnesses the row waits in; the thing itself
+/// once the page read it.
 fn name_taken_problem(row: &ResourceListEntry) -> Option<SharedString> {
-    (!row.off && !row.name_taken_in.is_empty()).then(|| {
-        format!(
-            "{NOT_SYNCED} to {}",
-            crate::routes::discover::discover_presenters::harness_names(&row.name_taken_in)
-        )
-        .into()
-    })
+    if row.off || row.name_taken_in.is_empty() {
+        return None;
+    }
+    let (harnesses, has) = harnesses_have(&row.name_taken_in);
+    Some(
+        match row.name_clashes.as_slice() {
+            [] => format!("{harnesses} {has} something else with this name"),
+            [clash] => clash_reason(clash),
+            clashes => format!("{} different things have this name", clashes.len()),
+        }
+        .into(),
+    )
+}
+
+fn harnesses_have(harnesses: &[HarnessId]) -> (String, &'static str) {
+    let names = harnesses
+        .iter()
+        .map(|harness| runtime::harness_catalog::display_name(*harness))
+        .collect::<Vec<_>>();
+    (
+        crate::routes::resources::resource_presenters::some_harnesses(&names),
+        if names.len() == 1 { "has" } else { "have" },
+    )
+}
+
+fn clash_reason(clash: &engine::read_models::NameClash) -> String {
+    use engine::read_models::TakenCopyReason;
+    let (harnesses, has) = harnesses_have(&clash.harnesses);
+    match &clash.copy.reason {
+        TakenCopyReason::NameTaken { .. } => format!("{harnesses} {has} a different version"),
+        TakenCopyReason::NameInUse(other) => {
+            let name = domain::trust::visible_text(&other.name);
+            if other.is_duplicate {
+                format!(
+                    "{harnesses} {has} the same {} as “{name}”",
+                    kind_label(other.kind).to_lowercase()
+                )
+            } else {
+                format!(
+                    "{harnesses} {has} the {} “{name}” in its place",
+                    kind_label(other.kind).to_lowercase()
+                )
+            }
+        }
+        _ => format!("{harnesses} {has} something else with this name"),
+    }
+}
+
+/// A way on for a row that needs a decision, in the order its buttons show.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum RowFix {
+    /// The harnesses' version becomes the Library's, or the Library's replaces theirs: the other
+    /// one stays in Version history.
+    Use {
+        label: &'static str,
+        mutation: Box<engine::mutations::LibraryMutation>,
+    },
+    DeleteDuplicate {
+        resource_id: domain::identifiers::ResourceId,
+        name: String,
+        kind: ResourceKind,
+    },
+    /// The details, which say more and offer every choice.
+    Review,
+}
+
+impl RowFix {
+    pub(crate) const fn label(&self) -> &'static str {
+        match self {
+            Self::Use { label, .. } => label,
+            Self::DeleteDuplicate { .. } => "Delete duplicate",
+            Self::Review => "Review",
+        }
+    }
+}
+
+pub(crate) const USE_THEIRS: &str = "Use theirs";
+pub(crate) const USE_MINE: &str = "Use mine";
+
+/// What `row`'s buttons offer where the page lists only what needs a decision. More than one
+/// thing in the way, or one no single button settles, is decided in the details.
+pub(crate) fn row_fixes(row: &ResourceListEntry) -> Vec<RowFix> {
+    use engine::{mutations::LibraryMutation, read_models::TakenCopyReason};
+    let ([clash], Some(head)) = (row.name_clashes.as_slice(), &row.head) else {
+        return vec![RowFix::Review];
+    };
+    match &clash.copy.reason {
+        TakenCopyReason::NameTaken { .. } => {
+            let theirs = clash
+                .copy
+                .version
+                .as_ref()
+                .filter(|version| version.can_use)
+                .zip(clash.copy.target_ids.first())
+                .map(|(version, target_id)| RowFix::Use {
+                    label: USE_THEIRS,
+                    mutation: Box::new(LibraryMutation::UseHarnessCopy {
+                        resource_id: row.id.clone(),
+                        target_id: target_id.clone(),
+                        digest: version.digest.clone(),
+                        expected_head_revision_id: head.revision_id.clone(),
+                    }),
+                });
+            theirs
+                .into_iter()
+                .chain([RowFix::Use {
+                    label: USE_MINE,
+                    mutation: Box::new(LibraryMutation::SyncCopies {
+                        resource_id: row.id.clone(),
+                        target_ids: clash.copy.target_ids.clone(),
+                    }),
+                }])
+                .collect()
+        }
+        TakenCopyReason::NameInUse(other) if other.is_duplicate => {
+            vec![RowFix::DeleteDuplicate {
+                resource_id: other.resource_id.clone(),
+                name: other.name.clone(),
+                kind: other.kind,
+            }]
+        }
+        _ => vec![RowFix::Review],
+    }
 }
 
 fn found_by_full_name(row: &ResourceListEntry, full_name: &str, query: &str) -> bool {

@@ -212,6 +212,7 @@ pub(crate) fn seed_resource_page_with(
                     plugin: None,
                     loaded_paths: Vec::new(),
                     name_taken_in: Vec::new(),
+                    name_clashes: Vec::new(),
                 };
                 edit(&mut entry);
                 Ok(entry)

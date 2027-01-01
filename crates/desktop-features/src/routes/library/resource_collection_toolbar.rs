@@ -8,8 +8,8 @@ use crate::features::menu::{checked_items, sort_button, sort_label};
 use crate::features::resource_components::{off_icon, tag_icon};
 use crate::routes::library::library_presenters::selection_bar_labels;
 use crate::routes::library::library_presenters::{
-    NOT_SYNCED, ResourceListPresentation, activity_window_label, kind_count_label, new_kind_label,
-    resource_count_label, resource_sort_label, resource_sort_uses_activity,
+    NEEDS_DECISION, ResourceListPresentation, activity_window_label, kind_count_label,
+    new_kind_label, resource_count_label, resource_sort_label, resource_sort_uses_activity,
 };
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
 use crate::routes::library::library_route::LibraryRoute;
@@ -112,7 +112,7 @@ pub(crate) fn search_placeholder(kind: KindFilter) -> SharedString {
     )
 }
 
-/// Whether a harness, a tag, a source, or Not synced narrows the page, which the strip of chips says.
+/// Whether a harness, a tag, a source, or Needs a decision narrows the page, which the strip of chips says.
 pub(super) fn has_filter_chips(route: &LibraryRoute) -> bool {
     let model = route.model();
     model.harness_filter.is_some()
@@ -121,7 +121,7 @@ pub(super) fn has_filter_chips(route: &LibraryRoute) -> bool {
         || model.lists_not_synced()
 }
 
-/// How many the search and the other filters leave that aren't synced, on the Library's pages
+/// How many the search and the other filters leave that need a decision, on the Library's pages
 /// while there are any, or while the page lists only those.
 fn not_synced_choice(route: &LibraryRoute, cx: &App) -> Option<usize> {
     let model = route.model();
@@ -278,7 +278,7 @@ fn filter_menu(
         };
         let emit = emit.clone();
         let only = model.not_synced;
-        menu.item(count_item(NOT_SYNCED, count, only, move |_, _, cx| {
+        menu.item(count_item(NEEDS_DECISION, count, only, move |_, _, cx| {
             emit.emit(ResourceCollectionEvent::NotSyncedFilter(!only), cx);
         }))
     });
@@ -482,11 +482,11 @@ impl ResourceCollectionView {
                 .when(not_synced, |strip| {
                     strip.child(Self::render_chip(
                         "resource-not-synced-filter-chip",
-                        NOT_SYNCED.into(),
+                        NEEDS_DECISION.into(),
                         None,
                         (
                             "remove-not-synced-filter",
-                            "Remove Not synced filter".into(),
+                            "Remove Needs a decision filter".into(),
                             ResourceCollectionEvent::NotSyncedFilter(false),
                         ),
                         cx,

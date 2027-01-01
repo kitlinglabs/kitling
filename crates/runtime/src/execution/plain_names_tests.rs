@@ -1368,7 +1368,7 @@ impl PlainHome {
         self.harness.runtime.close();
         self.enabled = enabled.to_vec();
         self.harness = open(&self.home, self.root.path(), &self.enabled);
-        for _ in 0..2 {
+        for _ in 0..3 {
             self.settle()?;
         }
         Ok(())
@@ -2146,7 +2146,7 @@ fn a_kept_version_that_reads_as_a_commands_copy_stays_the_persons() -> TestResul
             },
         },
     )?;
-    for _ in 0..2 {
+    for _ in 0..3 {
         home.settle()?;
     }
     assert_eq!(
@@ -2271,7 +2271,7 @@ fn a_preview_counts_a_command_and_its_old_copy_as_one_item() -> TestResult {
 
     home.harness.runtime.close();
     home.harness = open(&home.home, home.root.path(), &ONE_NAME);
-    for _ in 0..2 {
+    for _ in 0..3 {
         home.settle()?;
     }
     let listed = home.harness.coordinator().read_model()?.resource_count;
@@ -3454,5 +3454,225 @@ fn a_link_nothing_records_says_nothing_about_the_copy_it_leads_to() -> TestResul
             }
         }
     }
+    Ok(())
+}
+
+/// What the Library's page of Resources that wait says about each, by slug.
+fn clashes(home: &PlainHome) -> TestResult<Vec<(String, Vec<engine::read_models::NameClash>)>> {
+    let request = engine::queries::ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
+        .with_not_synced(true);
+    let CommandResult::Page { page, .. } = home
+        .harness
+        .runtime
+        .execute(LibraryCommand::ReadResourcePage {
+            generation: home.harness.coordinator().current_generation()?,
+            request,
+        })
+        .map_err(|failure| failure.detail)?
+    else {
+        return Err("read returned another result".into());
+    };
+    Ok(page
+        .entries
+        .into_iter()
+        .map(|entry| (entry.slug.to_string(), entry.name_clashes))
+        .collect())
+}
+
+/// A plugin's skill, and the same one in Codex's folder under the name an earlier Kitling gave
+/// it, without the files the plugin has since added.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table of what makes another a duplicate"
+)]
+fn a_skill_waiting_on_the_same_one_under_an_older_name_says_so() -> TestResult {
+    for (case, is_duplicate) in [
+        ("same", true),
+        ("changed", false),
+        ("tagged", false),
+        ("had another version", false),
+        ("excluded", false),
+    ] {
+        let home = PlainHome::new(
+            &[
+                HarnessId::ClaudeCode,
+                HarnessId::Codex,
+                HarnessId::Antigravity,
+            ],
+            |home| {
+                bring_in_plugins(home, false)?;
+                let mut old = DEPLOY.replace("name: deploy", "name: tools-deploy");
+                if case == "changed" {
+                    old.push_str("\nAnd mine.\n");
+                }
+                write(&home.join(".agents/skills/tools-deploy/SKILL.md"), &old)
+            },
+        )?;
+        home.settle()?;
+        if case == "tagged" || case == "had another version" {
+            let detail = home.detail(ResourceKind::Skill)?;
+            let save = |content: &str, tags: Vec<String>| {
+                let detail = home.detail(ResourceKind::Skill)?;
+                mutate(
+                    &home.harness,
+                    engine::mutations::LibraryMutation::UpdateResource {
+                        input: domain::inputs::UpdateResourceInput {
+                            id: detail.resource.id.clone(),
+                            name: detail.resource.name.clone(),
+                            description: detail.resource.description.clone(),
+                            content: content.into(),
+                            tags,
+                            invocation_policy: detail.resource.invocation_policy,
+                        },
+                        precondition: domain::lineage::Precondition::Head(
+                            detail.head_revision_id.clone(),
+                        ),
+                    },
+                )
+            };
+            let content = detail.resource.entrypoint_content.clone();
+            if case == "tagged" {
+                save(&content, vec!["mine".into()])?;
+            } else {
+                save("My old work.\n", Vec::new())?;
+                save(&content, Vec::new())?;
+            }
+            home.settle()?;
+        }
+        write_deploy_plugin(&home.home, "tools")?;
+        bring_in_plugins(&home.home, true)?;
+        home.settle()?;
+        home.settle()?;
+        if case == "excluded" {
+            let waiting = home
+                .snapshot()?
+                .resources
+                .iter()
+                .find(|resource| resource.slug.as_str() == "deploy")
+                .ok_or("no plugin skill")?
+                .id
+                .clone();
+            mutate(
+                &home.harness,
+                engine::mutations::LibraryMutation::ExcludeTarget {
+                    resource_id: waiting,
+                    target_id: "antigravity:user:user".into(),
+                },
+            )?;
+        }
+        let all = clashes(&home)?;
+        let [(slug, found)] = all.as_slice() else {
+            return Err(format!("{all:?}").into());
+        };
+        assert_eq!(slug, "deploy");
+        let [clash] = found.as_slice() else {
+            return Err(format!("{found:?}").into());
+        };
+        assert!(clash.harnesses.contains(&HarnessId::Codex), "{clash:?}");
+        assert!(
+            matches!(
+                &clash.copy.reason,
+                TakenCopyReason::NameInUse(other)
+                    if other.name == "tools-deploy" && other.is_duplicate == is_duplicate
+            ),
+            "{clash:?}"
+        );
+        let TakenCopyReason::NameInUse(other) = &clash.copy.reason else {
+            return Err("it is another item".into());
+        };
+        if is_duplicate {
+            delete_by_id(&home, &other.resource_id)?;
+            home.settle()?;
+            assert_eq!(clashes(&home)?, Vec::new());
+            let delivered = home.home.join(".agents/skills/tools-deploy/SKILL.md");
+            assert!(std::fs::read_to_string(delivered)?.contains("Run the script."));
+            assert_eq!(home.snapshot()?.resources.len(), 1);
+        }
+    }
+    Ok(())
+}
+
+fn delete_by_id(home: &PlainHome, resource_id: &domain::identifiers::ResourceId) -> TestResult {
+    let coordinator = home.harness.coordinator();
+    let CommandResult::Resource { detail, .. } =
+        coordinator.execute(LibraryCommand::ReadResourceReview {
+            generation: coordinator.current_generation()?,
+            resource_id: resource_id.clone(),
+        })?
+    else {
+        return Err("read returned another result".into());
+    };
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: resource_id.clone(),
+            precondition: detail.precondition(),
+        })?
+    else {
+        return Err("deletion preparation returned another result".into());
+    };
+    mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
+        },
+    )?;
+    Ok(())
+}
+
+/// What needs a decision is what has the name, not every trouble a copy has.
+#[test]
+fn a_broken_link_elsewhere_is_no_second_thing_with_the_name() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::Codex, HarnessId::Antigravity], |_| Ok(()))?;
+    write(
+        &home.home.join(".agents/skills/deploy/SKILL.md"),
+        "---\nname: deploy\ndescription: Mine.\n---\n\nMine.\n",
+    )?;
+    link(
+        &home.home.join(".gemini/config/skills/deploy"),
+        Path::new("/nowhere/deploy"),
+    )?;
+    home.create(ResourceKind::Skill, "deploy", "Run the script.\n")?;
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(
+        detail
+            .taken_copies
+            .iter()
+            .any(|copy| matches!(copy.reason, TakenCopyReason::BrokenLink { .. })),
+        "{:?}",
+        detail.taken_copies
+    );
+    let all = clashes(&home)?;
+    let [(_, found)] = all.as_slice() else {
+        return Err(format!("{all:?}").into());
+    };
+    assert!(
+        matches!(found.as_slice(), [clash] if matches!(clash.copy.reason, TakenCopyReason::NameTaken { .. })),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+/// Two of the same skill, each delivered where the other waits: one may go, never both.
+#[test]
+fn of_two_duplicates_waiting_for_each_other_one_is_offered() -> TestResult {
+    let all = [HarnessId::ClaudeCode, HarnessId::Codex];
+    let named = |name: &str| DEPLOY.replace("name: deploy", &format!("name: {name}"));
+    let home = PlainHome::new(&all, |home| {
+        write(&home.join(".claude/skills/beta/SKILL.md"), &named("alpha"))?;
+        write(&home.join(".agents/skills/alpha/SKILL.md"), &named("beta"))
+    })?;
+    home.settle()?;
+    home.settle()?;
+    let duplicates = clashes(&home)?
+        .into_iter()
+        .filter(|(_, found)| {
+            found.iter().any(|clash| {
+                matches!(&clash.copy.reason, TakenCopyReason::NameInUse(other) if other.is_duplicate)
+            })
+        })
+        .count();
+    assert_eq!(duplicates, 1);
     Ok(())
 }

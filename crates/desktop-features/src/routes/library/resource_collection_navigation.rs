@@ -377,12 +377,7 @@ impl ResourceCollectionView {
     }
 
     fn grid_is_active(&self, cx: &App) -> bool {
-        self.presentation.collection_view(
-            self.library_route
-                .read(cx)
-                .model()
-                .preferred_collection_view,
-        ) == LibraryLayout::Grid
+        self.collection_layout(self.presentation, cx) == LibraryLayout::Grid
     }
 
     fn select_by_offset(&self, offset: isize, window: &Window, cx: &mut Context<Self>) {

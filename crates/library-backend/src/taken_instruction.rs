@@ -384,7 +384,77 @@ impl SqliteLibraryBackend {
             };
             push_grouped_copy(&mut copies, target, path, reason);
         }
-        self.merge_same_differences(detail, copies)
+        let mut copies = self.merge_same_differences(detail, copies);
+        for copy in &mut copies {
+            if let TakenCopyReason::NameInUse(other) = &mut copy.reason {
+                // Where the person took this one out, the other is all the harness has; and of two
+                // that wait for each other, only one may go.
+                let is_kept = !detail.excluded_target_ids.is_empty()
+                    || (detail.resource.id.as_str() > other.resource_id.as_str()
+                        && !self
+                            .taken_names
+                            .of(other.resource_id.as_str(), active_harnesses)
+                            .is_empty());
+                other.is_duplicate = !is_kept && self
+                    .is_duplicate_of(&other.resource_id, &detail.resource)
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(resource_id = %other.resource_id, %error, "could not compare two items");
+                        false
+                    });
+            }
+        }
+        copies
+    }
+
+    /// Whether deleting `other` loses nothing: `resource` has its tags and files, apart from the
+    /// name in its frontmatter, `other` never had another version, and no source updates it.
+    fn is_duplicate_of(
+        &self,
+        other: &ResourceId,
+        resource: &Resource,
+    ) -> Result<bool, SqliteLibraryBackendError> {
+        let (other, is_followed, versions) = self.with_index_store(|store| {
+            Ok((
+                store.resource(other.as_str())?,
+                store.upstream_member_ids()?.contains(other.as_str()),
+                store.recoverable_bundle_digests(other)?,
+            ))
+        })?;
+        let Some(other) = other.filter(|other| {
+            other.kind == resource.kind
+                && !is_followed
+                && other.tags.iter().all(|tag| resource.tags.contains(tag))
+                && versions
+                    .iter()
+                    .all(|version| *version == other.bundle_digest.as_str())
+        }) else {
+            return Ok(false);
+        };
+        let load = |resource: &Resource| storage::load_resource_files(&self.data_root, resource);
+        let (theirs, ours) = (load(&other)?, load(resource)?);
+        Ok(theirs
+            .files()
+            .iter()
+            .filter(|file| !crate::edit_review::is_noise(&file.relative_path))
+            .all(|file| {
+                let is_entrypoint = file.relative_path == other.entrypoint_path;
+                let path = if is_entrypoint {
+                    &resource.entrypoint_path
+                } else {
+                    &file.relative_path
+                };
+                ours.files()
+                    .iter()
+                    .find(|ours| ours.relative_path == *path)
+                    .is_some_and(|ours| {
+                        file.executable == ours.executable
+                            && if is_entrypoint {
+                                without_name(&file.content) == without_name(&ours.content)
+                            } else {
+                                file.content == ours.content
+                            }
+                    })
+            }))
     }
 
     /// One entry for each version the harnesses have and for each other item in the way, however
@@ -881,14 +951,10 @@ impl SqliteLibraryBackend {
         target_id: &TargetId,
         paths: &[&Path],
     ) -> Option<(String, OtherResource)> {
-        let snapshot = self
-            .with_projection_index_store(
-                storage::library_store::LibraryStore::authoritative_metadata_snapshot,
-            )
-            .ok()?;
+        let snapshot = self.library_metadata().ok()?;
         let holds = |root: &Path| {
             paths.iter().any(|path| {
-                path.starts_with(root) || root.starts_with(path) || same_path(path, root)
+                path.starts_with(root) || root.starts_with(path) || self.is_same_path(path, root)
             })
         };
         let delivered = snapshot.installation_receipts.iter().find_map(|receipt| {
@@ -922,6 +988,7 @@ impl SqliteLibraryBackend {
                 resource_id: other.id.clone(),
                 name: other.name.clone(),
                 kind: other.kind,
+                is_duplicate: false,
             },
         ))
     }
@@ -1054,4 +1121,21 @@ fn push_grouped_copy(
             version: None,
         });
     }
+}
+
+/// `content` without the `name:` line of its frontmatter; as it is when it isn't text or has none.
+fn without_name(content: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let named = std::str::from_utf8(content).ok().and_then(|text| {
+        let header = text.strip_prefix("---\n")?;
+        let end = header.find("\n---")? + "---\n".len() + 1;
+        let mut start = "---\n".len();
+        for line in text.get(start..end)?.split_inclusive('\n') {
+            if line.starts_with("name:") {
+                return Some([&content[..start], &content[start + line.len()..]].concat());
+            }
+            start += line.len();
+        }
+        None
+    });
+    named.map_or(std::borrow::Cow::Borrowed(content), std::borrow::Cow::Owned)
 }

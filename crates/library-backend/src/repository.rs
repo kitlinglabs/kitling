@@ -12,7 +12,9 @@ use engine::{
     operation::OperationContext,
     ports::LibraryRepository,
     queries::ResourcePageRequest,
-    read_models::{LibraryStatusReadModel, ResolvedResource, ResourcePage},
+    read_models::{
+        LibraryStatusReadModel, NameClash, ResolvedResource, ResourcePage, TakenCopyReason,
+    },
     target_application::{DeliveryBundle, TargetContext},
 };
 use harnesses::file_approvals::{delivery_bundle, needs_approvals};
@@ -195,6 +197,45 @@ impl SqliteLibraryBackend {
 }
 
 impl SqliteLibraryBackend {
+    /// What has `resource_id`'s place, as its details say; none when that can't be read, so the
+    /// row only says that something has.
+    fn name_clashes(
+        &self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        operation: &OperationContext,
+    ) -> Vec<NameClash> {
+        let detail = match self.read_reviewed_detail(library, resource_id, operation) {
+            Ok(OperationResult::Completed(detail)) => detail,
+            Ok(_) => return Vec::new(),
+            Err(error) => {
+                tracing::warn!(%resource_id, %error, "could not read what has an item's place");
+                return Vec::new();
+            }
+        };
+        detail
+            .taken_copies
+            .into_iter()
+            .filter(|copy| {
+                matches!(
+                    copy.reason,
+                    TakenCopyReason::NameTaken { .. } | TakenCopyReason::NameInUse(_)
+                )
+            })
+            .map(|copy| {
+                let mut harnesses = Vec::new();
+                for target in &detail.targets {
+                    if copy.target_ids.iter().any(|id| *id == target.id.as_str())
+                        && !harnesses.contains(&target.harness)
+                    {
+                        harnesses.push(target.harness);
+                    }
+                }
+                NameClash { harnesses, copy }
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn read_resource_page_impl(
         &self,
@@ -242,6 +283,20 @@ impl SqliteLibraryBackend {
                 entry.insights.load_count > 0,
             );
             entry.name_taken_in = self.taken_names.of(entry.id.as_str(), &active_harnesses);
+        }
+        // Reads the copies on disk, so only for a page of waiting Resources.
+        if request.not_synced {
+            self.sharing_metadata(|| {
+                for entry in &mut entries {
+                    if operation.is_cancelled() {
+                        break;
+                    }
+                    entry.name_clashes = self.name_clashes(library, &entry.id, operation);
+                }
+            });
+            if operation.is_cancelled() {
+                return Ok(OperationResult::Cancelled);
+            }
         }
 
         // A skill, agent, or command an enabled plugin loads at user scope is available there,

@@ -358,16 +358,17 @@ fn a_taken_name_says_so_unless_the_row_is_off() {
     assert_eq!(
         problems,
         [
-            Some("Not synced to Cursor"),
-            Some("Not synced to Codex and Cursor"),
+            Some("Cursor has something else with this name"),
+            Some("Codex and Cursor have something else with this name"),
             None,
             None
         ]
     );
-    assert!(
-        rows.get(0)
-            .is_some_and(|labels| { labels.accessible_label.ends_with(", Not synced to Cursor") })
-    );
+    assert!(rows.get(0).is_some_and(|labels| {
+        labels
+            .accessible_label
+            .ends_with(", Cursor has something else with this name")
+    }));
 }
 
 #[test]
@@ -655,4 +656,142 @@ fn an_empty_page_says_where_setup_is() {
         );
     }
     assert_eq!(super::new_kind_label(Agent), "New agent");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table of every reason and its ways on"
+)]
+fn a_row_says_what_is_in_its_place_and_offers_the_way_on() {
+    use super::{RowFix, row_fixes};
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
+    use engine::mutations::LibraryMutation;
+    use engine::queries::ResourcePageRequest;
+    use engine::read_models::{
+        CopyVersion, NameClash, OtherResource, ResourceListEntry, TakenCopy, TakenCopyReason,
+    };
+    let clash = |reason, can_use: Option<bool>| NameClash {
+        harnesses: vec![HarnessId::Codex, HarnessId::Cursor],
+        copy: TakenCopy {
+            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
+            path: "~/.agents/skills/explorer".into(),
+            reason,
+            version: can_use.map(|can_use| CopyVersion {
+                digest: "sha256:theirs".into(),
+                edited_at_ms: None,
+                library_changed_at_ms: None,
+                can_use,
+            }),
+        },
+    };
+    let taken = |can_use| {
+        clash(
+            TakenCopyReason::NameTaken {
+                path: "~/.agents/skills/explorer".into(),
+            },
+            Some(can_use),
+        )
+    };
+    let other = |is_duplicate| {
+        clash(
+            TakenCopyReason::NameInUse(OtherResource {
+                resource_id: desktop_app::test_id("old"),
+                name: "tools-explorer".into(),
+                kind: domain::resource::ResourceKind::Skill,
+                is_duplicate,
+            }),
+            None,
+        )
+    };
+    let unreadable = clash(TakenCopyReason::Unreadable("its frontmatter".into()), None);
+    let row = |name_clashes| ResourceListEntry {
+        name_taken_in: vec![HarnessId::Codex, HarnessId::Cursor],
+        name_clashes,
+        head: Some(engine::read_models::ListedHead {
+            revision_id: domain::identifiers::RevisionId::try_new(format!(
+                "sha256:{}",
+                "a".repeat(64)
+            ))
+            .unwrap_or_else(|error| panic!("{error}")),
+            bundle_digest: domain::identifiers::BundleDigest::try_new(format!(
+                "sha256:{}",
+                "b".repeat(64)
+            ))
+            .unwrap_or_else(|error| panic!("{error}")),
+        }),
+        ..test_list_entry("explorer")
+    };
+    let said = |row: &ResourceListEntry| {
+        let page = test_resource_page(
+            &ResourcePageRequest::new(0, 25, "", None),
+            vec![row.clone()],
+        );
+        super::resource_row_labels(&std::sync::Arc::new(page), None, 0, None)
+            .get(0)
+            .and_then(|labels| labels.problem.clone())
+            .map(String::from)
+    };
+    let labels =
+        |row: &ResourceListEntry| row_fixes(row).iter().map(RowFix::label).collect::<Vec<_>>();
+    for (clashes, reason, fixes) in [
+        (
+            vec![taken(true)],
+            "Codex and Cursor have a different version",
+            vec!["Use theirs", "Use mine"],
+        ),
+        (
+            vec![taken(false)],
+            "Codex and Cursor have a different version",
+            vec!["Use mine"],
+        ),
+        (
+            vec![other(true)],
+            "Codex and Cursor have the same skill as “tools-explorer”",
+            vec!["Delete duplicate"],
+        ),
+        (
+            vec![other(false)],
+            "Codex and Cursor have the skill “tools-explorer” in its place",
+            vec!["Review"],
+        ),
+        (
+            vec![unreadable],
+            "Codex and Cursor have something else with this name",
+            vec!["Review"],
+        ),
+        (
+            vec![taken(true), other(true)],
+            "2 different things have this name",
+            vec!["Review"],
+        ),
+        (
+            Vec::new(),
+            "Codex and Cursor have something else with this name",
+            vec!["Review"],
+        ),
+    ] {
+        let row = row(clashes);
+        assert_eq!(said(&row).as_deref(), Some(reason));
+        assert_eq!(labels(&row), fixes, "{reason}");
+    }
+
+    let row = row(vec![taken(true)]);
+    let mutations = row_fixes(&row)
+        .into_iter()
+        .filter_map(|fix| match fix {
+            RowFix::Use { mutation, .. } => Some(*mutation),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            mutations.as_slice(),
+            [
+                LibraryMutation::UseHarnessCopy { target_id, digest, .. },
+                LibraryMutation::SyncCopies { target_ids, .. },
+            ] if target_id == "codex:user:user" && digest == "sha256:theirs" && target_ids.len() == 2
+        ),
+        "{mutations:?}"
+    );
 }

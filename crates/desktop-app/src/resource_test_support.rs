@@ -38,6 +38,7 @@ pub fn test_list_entry(id: &str) -> ResourceListEntry {
         plugin: None,
         loaded_paths: Vec::new(),
         name_taken_in: Vec::new(),
+        name_clashes: Vec::new(),
     }
 }
 

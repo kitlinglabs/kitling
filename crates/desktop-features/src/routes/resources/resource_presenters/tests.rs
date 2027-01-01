@@ -1194,6 +1194,7 @@ fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
             resource_id: skill.clone(),
             name: "fix-lint".into(),
             kind: domain::resource::ResourceKind::Skill,
+            is_duplicate: false,
         }),
         version: None,
     });
