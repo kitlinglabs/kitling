@@ -21,7 +21,7 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/hero-dark.webp" />
       <source media="(prefers-color-scheme: light)" srcset="./.github/readme/hero-light.webp" />
-      <img src="./.github/readme/hero-light.webp" width="100%" alt="Kitling desktop app showing the Library of skills, agents, commands, and instructions delivered across AI coding harnesses" />
+      <img src="./.github/readme/hero-light.webp" width="100%" alt="Kitling desktop app with the Code Review skill open in the Library, its details panel showing it delivered to Claude Code and Codex with the command that runs it in each" />
     </picture>
   </a>
 </p>
@@ -38,11 +38,11 @@ Kitling solves this without inserting itself between you and your tools:
 
 - **Native files, not side channels.** Each harness loads Kitling resources through its own native loader, exactly as if you wrote the files by hand.
 - **One canonical Library with version history.** Edit in Kitling (or in a harness folder), compare versions, undo changes, or turn a skill off across every harness in one click.
-- **No silent overwrites.** Your own skills keep their names and their folders. Setup shows every file it would add before it writes anything, and can be undone. Kitling tracks only what it writes via verified receipts, and reports compatibility plainly (`exact`, `mapped`, `lossy`, or `unsupported`).
+- **No silent overwrites.** Your own skills keep their names and their folders. Setup shows every file it would add before it writes anything, and can be undone. Kitling tracks only what it writes via verified receipts, and each resource's details panel shows which harnesses have it and the command that runs it in each.
 
 ## What you get
 
-- **Multi-harness delivery.** Full support (skills, agents, commands, instructions) for **Claude Code**, **Codex**, **Cursor**, **OpenCode**, **DeepSeek**, **Pi**, and **omp**; skills delivery for **Gemini CLI**, **GitHub Copilot**, **Cline**, **Kiro**, and **Amp**; plus custom harnesses via **Settings › Harnesses › Custom harness** or user TOML specs.
+- **Multi-harness delivery.** Full support (skills, agents, commands, instructions) for **Claude Code**, **Codex**, **Cursor**, **OpenCode**, and **omp**; skills, commands, and instructions for **DeepSeek** and **Pi**; skills, agents, and instructions for **Antigravity**; skills delivery for **Gemini CLI**, **GitHub Copilot**, **Cline**, **Kiro**, and **Amp**; plus custom harnesses via **Settings › Harnesses › Custom harness** or user TOML specs.
 - **Follow sources & share with teams.** Install from local folders, git repositories pinned to a commit, marketplace plugins, or curated picks—and publish skills back into your team's git marketplace repository.
 - **Built-in safety gates.** Heuristic trust flags highlight scripts, hidden instructions, or lookalike names. Capability fields that grant tool permissions stay off until you explicitly approve them.
 - **Usage & cross-harness evals.** See what your skills cost in idle context tokens, which ones go unused, and run repeatable trigger and task evals across harnesses before accepting an edit or update.
