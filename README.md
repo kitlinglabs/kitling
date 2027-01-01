@@ -9,7 +9,7 @@
 <p align="center">Your AI kit, everywhere.</p>
 
 <p align="center">
-  <a href="https://github.com/kitlinglabs/kitling/releases/latest"><strong>Download (macOS)</strong></a> ·
+  <a href="https://github.com/kitlinglabs/kitling/releases/latest"><strong>Download for Mac (Apple Silicon)</strong></a> ·
   <a href="https://kitling.app">Website</a> ·
   <a href="./docs/README.md">Docs</a> ·
   <a href="./apps/cli/README.md">CLI &amp; MCP</a> ·
